@@ -143,6 +143,15 @@ textarea{font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;width:100%;min-heig
 #rboard{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);width:100%;height:100%;user-select:none;-webkit-user-select:none;touch-action:pan-y}
 #rnav{grid-area:rnav;display:flex;gap:8px;padding:6px 10px}
 #rnav button,#gnav button{flex:1;font-size:20px;min-height:52px}
+/* side lines */
+#rnav,#gnav{flex-wrap:wrap}
+#rnav button,#gnav button{flex:1 1 calc(25% - 8px)}
+#rnav .vb,#gnav .vb{display:none;flex:1 1 calc(50% - 8px);font-size:17px;min-height:48px}
+#rnav.invar .vb,#gnav.invar .vb{display:block}
+.vrow{padding:4px 8px 6px 50px;font-size:15px;color:var(--mute);line-height:2;border-bottom:1px solid var(--line)}
+.vm{display:inline-block;padding:2px 6px;border-radius:5px;cursor:pointer;min-height:32px}
+.vm.cur{background:#4a4743;color:var(--ink)}
+#rboard{touch-action:pan-y}
 #rlist{grid-area:rlist;overflow:auto;padding:0 10px 10px;-webkit-overflow-scrolling:touch}
 /* ---- finished game: stays on the board, with move navigation ---- */
 #gnav,#glist{display:none}
@@ -337,7 +346,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
   <div class="pl" id="oppRow"><span id="oppName">…</span><div class="clk" id="oppClk">--:--</div></div>
   <div id="bwrap"><div id="board"></div><div id="lock"></div></div>
   <div class="pl" id="myRow"><span id="myName">…</span><div class="clk" id="myClk">--:--</div></div>
-  <div id="gnav"><button data-n="start" aria-label="Anfang">|◀</button><button data-n="prev" aria-label="Zurück">◀</button><button data-n="next" aria-label="Vor">▶</button><button data-n="end" aria-label="Ende">▶|</button></div>
+  <div id="gnav"><button data-n="start" aria-label="Anfang">|◀</button><button data-n="prev" aria-label="Zurück">◀</button><button data-n="next" aria-label="Vor">▶</button><button data-n="end" aria-label="Ende">▶|</button><button class="vb pri" data-n="main">Zur Partie</button><button class="vb" data-n="del">Variante löschen</button></div>
   <div id="bar"></div>
   <div class="gfoot"><div id="rate"></div><div id="coinl"></div><div class="msg" id="gmsg"></div><button id="resignBtn">Aufgeben</button></div>
   <div id="glist"></div>
@@ -353,7 +362,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
 <section class="screen" id="review">
   <div id="rhead"><div id="rTitle"></div><div id="rSub"></div><button class="homebtn" id="rBack" data-home>Startseite</button></div>
   <div id="rbwrap"><div id="rboard"></div></div>
-  <div id="rnav"><button data-n="start" aria-label="Anfang">|◀</button><button data-n="prev" aria-label="Zurück">◀</button><button data-n="next" aria-label="Vor">▶</button><button data-n="end" aria-label="Ende">▶|</button></div>
+  <div id="rnav"><button data-n="start" aria-label="Anfang">|◀</button><button data-n="prev" aria-label="Zurück">◀</button><button data-n="next" aria-label="Vor">▶</button><button data-n="end" aria-label="Ende">▶|</button><button class="vb pri" data-n="main">Zur Partie</button><button class="vb" data-n="del">Variante löschen</button></div>
   <div id="rlist"></div>
 </section>
 
@@ -413,7 +422,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
     <label for="cPause">Sperre nach jedem Gegnerzug (Sekunden)</label><input id="cPause" type="number" inputmode="numeric" min="0" max="60">
     <label for="cFrom">Sperre ab Zug Nr.</label><input id="cFrom" type="number" inputmode="numeric" min="1" max="60">
     <label for="cOff">Keine Sperre, wenn eigene Uhr unter (Sekunden)</label><input id="cOff" type="number" inputmode="numeric" min="0" max="600">
-    <label for="cPzPause">Puzzle-Serie: Sperre nach jedem Gegnerzug (Sekunden, 0 = aus)</label><input id="cPzPause" type="number" inputmode="numeric" min="0" max="60">
+    <label for="cPzPause">Puzzle-Serie: Sperre vor deinem ersten Zug (Sekunden, 0 = aus)</label><input id="cPzPause" type="number" inputmode="numeric" min="0" max="60">
     <label class="tog"><input type="checkbox" id="cPzConfirm"> Puzzle-Serie: jeden Zug mit „Zug senden“ bestätigen</label>
     <div class="mute" id="pzScopeNote"></div>
     <label class="tog"><input type="checkbox" id="cCoinSound"> Leiser Ton, wenn es Münzen gibt</label>
@@ -486,7 +495,8 @@ const store={
   del(k){try{localStorage.removeItem('bz_'+k)}catch(e){}}
 };
 let token=store.get('token',''), pin=store.get('pin','');
-let cfg=Object.assign({pause:10,from:5,off:60,pzPause:8,pzConfirm:true,coinSound:false},store.get('cfg',{}));
+let cfg=Object.assign({pause:10,from:5,off:60,pzFirst:5,pzConfirm:true,coinSound:false},store.get('cfg',{}));
+delete cfg.pzPause;   // old setting (pause after every opponent move in puzzles)
 let me=null, myName='', evCtl=null, seekCtl=null, gameCtl=null, arenaId=null, arenaPoll=null, G=null;
 
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1212,21 +1222,21 @@ function render(){
   if(!G)return;
   const done=!!G.ended;$('game').classList.toggle('done',done);
   let b,last;
-  if(done&&G.rp&&G.rp.uci.length){const k=G.rp.k;b=G.rp.pos[k].b;last=k?G.rp.uci[k-1]:''}   // finished: the move he stepped to
+  if(done&&G.rp&&G.rp.uci.length){b=rpPos(G.rp).b;last=rpLast(G.rp)||''}   // finished: where he stepped to (game or side line)
   else{b=boardNow(G.pending);const all=G.pending?[...G.moves,G.pending]:G.moves;last=all[all.length-1]||G.lastMove||''}
   const flip=G.color==='black';let h='';
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){
     const y=flip?r:7-r,x=flip?7-c:c,n=sqName(x,y),p=b[y][x];
     let cl='sq '+((x+y)%2?'l':'d');
     if(last&&(last.slice(0,2)===n||last.slice(2,4)===n))cl+=' last';
-    if(G.sel===n)cl+=' sel';
+    if((done&&G.rp?G.rp.sel:G.sel)===n)cl+=' sel';
     h+=`<div class="${cl}" data-s="${n}">${p?`<span class="pc ${p===p.toUpperCase()?'w':'b'}${p.toLowerCase()}"></span>`:''}${c===0?`<span class="coord">${y+1}</span>`:''}</div>`;
   }
   $('board').innerHTML=h;
   $('lock').classList.toggle('on',isLocked());
   $('rate').innerHTML=done?rateHtml(G.rate):'';
   $('coinl').innerHTML=done?coinState(G.coin):'';   // never during a game
-  if(done&&G.rp)rpMark(G.rp,$('glist'));
+  if(done&&G.rp)rpMark(G.rp,$('glist'),$('gnav'));
   $('oppName').textContent=pname(G.color==='white'?G.black:G.white);
   $('myName').textContent=pname(G.color==='white'?G.white:G.black);
   const bar=$('bar');
@@ -1305,7 +1315,7 @@ $('bar').addEventListener('click',async e=>{
     if(tour&&arenaId)showArenaWait();else{show('home');loadArenas()}
   }
 });
-$('promoCancel').onclick=()=>{modal('promoM',false);if(onScreen('puz')){PZ.sel=null;pzRender()}else if(G){G.sel=null;render()}};
+$('promoCancel').onclick=()=>{modal('promoM',false);if(onScreen('puz')){PZ.sel=null;pzRender()}else if(onScreen('review')){if(RV){RV.sel=null;rvRender()}}else if(G){G.sel=null;if(G.rp)G.rp.sel=null;render()}};
 $('resignBtn').onclick=()=>modal('resignM',true);
 $('resignNo').onclick=()=>modal('resignM',false);
 $('resignYes').onclick=async()=>{modal('resignM',false);if(!G)return;
@@ -1417,9 +1427,9 @@ function pzBuild(p){
 }
 const pzLater=(ms,f)=>{const r=PZ.run;setTimeout(()=>{if(PZ.run===r&&onScreen('puz'))f()},ms)};
 const pzLocked=()=>PZ.phase==='play'&&Date.now()<PZ.lockUntil;
-function pzLock(){   // same thinking pause as in games, after every opponent move
+function pzLock(){   // thinking pause before his FIRST move of each puzzle (after the setup move); same look as in games
   clearTimeout(PZ.lockT);
-  if(cfg.pzPause>0){PZ.lockUntil=Date.now()+cfg.pzPause*1000;PZ.lockT=setTimeout(pzRender,cfg.pzPause*1000+50)}else PZ.lockUntil=0;
+  if(cfg.pzFirst>0){PZ.lockUntil=Date.now()+cfg.pzFirst*1000;PZ.lockT=setTimeout(pzRender,cfg.pzFirst*1000+50)}else PZ.lockUntil=0;
 }
 function pzStart(){
   PZ.run++;clearTimeout(PZ.lockT);
@@ -1450,7 +1460,7 @@ function pzMove(u){
   c.pos=play(c.pos,u);c.last=u;c.step++;
   if(c.step>=c.sol.length||isMate(c.pos))return pzSolved();
   PZ.phase='reply';pzRender();
-  pzLater(450,()=>{const m=c.sol[c.step];c.pos=play(c.pos,m);c.last=m;c.step++;PZ.phase='play';pzLock();pzRender()});
+  pzLater(450,()=>{const m=c.sol[c.step];c.pos=play(c.pos,m);c.last=m;c.step++;PZ.phase='play';pzRender()});   // no pause after replies
 }
 function pzSolved(){
   const c=PZ.cur;PZ.streak++;
@@ -1801,63 +1811,146 @@ function sqHtml(b,flip,mk,sel){
   return h;
 }
 const tFmt=s=>s==null?'':s<10?s.toFixed(1).replace('.',',')+' s':s<60?Math.round(s)+' s':Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0');
-// replay of a finished game (export / games list format: SAN moves + clocks); starts at the end
+// replay of a finished game (export / games list format: SAN moves + clocks); starts at the end.
+// Side lines ("Varianten") live only while the screen is open: vars[i] = {from, uci[], san[], pos[]},
+// branching from main-line position "from"; v = current side line (-1 = the game), j = moves into it.
 function rpBuild(g){
   const col=gColor(g)||'white';
   let pos={b:fenBoard(START),w:true,cr:'KQkq',ep:null};
   if(g.initialFen){const f=g.initialFen.split(' ');pos={b:fenBoard(f[0]),w:f[1]!=='b',cr:f[2]&&f[2]!=='-'?f[2]:'',ep:f[3]&&f[3]!=='-'?f[3]:null}}
   const sans=(g.moves||'').split(' ').filter(Boolean),P=[pos],U=[];
   for(const s of sans){const u=sanToUci(P[P.length-1],s);if(!u)break;U.push(u);P.push(play(P[P.length-1],u))}
-  return {g,col,pos:P,uci:U,san:sans.slice(0,U.length),t:moveTimes(g)||[],k:U.length};
+  return {g,col,pos:P,uci:U,san:sans.slice(0,U.length),t:moveTimes(g)||[],k:U.length,vars:[],v:-1,j:0,sel:null};
 }
-// move list in pairs, with the time used per move; his moves marked
+const rpPos=R=>R.v<0?R.pos[R.k]:R.vars[R.v].pos[R.j-1];
+const rpLast=R=>R.v<0?(R.k?R.uci[R.k-1]:null):R.vars[R.v].uci[R.j-1];
+// SAN for moves he plays in a side line (the game's own moves come from Lichess)
+function toSan(pos,u){
+  const p=pieceAt(pos.b,u.slice(0,2)),t=p.toLowerCase(),to=u.slice(2,4),cap=!!pieceAt(pos.b,to)||(t==='p'&&u[0]!==u[2]);
+  let s;
+  if(t==='k'&&Math.abs(fx(u[2])-fx(u[0]))===2)s=u[2]==='g'?'O-O':'O-O-O';
+  else if(t==='p')s=(cap?u[0]+'x':'')+to+(u[4]?'='+u[4].toUpperCase():'');
+  else{
+    const rivals=legal(pos).filter(m=>m!==u&&m.slice(2,4)===to&&pieceAt(pos.b,m.slice(0,2))===p);
+    let d='';
+    if(rivals.length)d=!rivals.some(m=>m[0]===u[0])?u[0]:!rivals.some(m=>m[1]===u[1])?u[1]:u.slice(0,2);
+    s=t.toUpperCase()+d+(cap?'x':'')+to;
+  }
+  const n=play(pos,u);
+  return s+(isMate(n)?'#':inCheck(n)?'+':'');
+}
+// German piece letters, as he learns them (S = Springer, L = Läufer, T = Turm, D = Dame)
+const deSan=s=>s.replace(/[NBRQ]/g,c=>({N:'S',B:'L',R:'T',Q:'D'})[c]);
+function rpMove(R,u){
+  const P=rpPos(R);R.sel=null;
+  if(R.v<0){
+    if(R.uci[R.k]===u){R.k++;return false}                      // the game move: just follow the game
+    const i=R.vars.findIndex(x=>x.from===R.k&&x.uci[0]===u);
+    if(i>=0){R.v=i;R.j=1;return false}                           // that side line exists already
+    R.vars.push({from:R.k,uci:[],san:[],pos:[]});R.v=R.vars.length-1;R.j=0;
+  }
+  const V=R.vars[R.v];
+  if(V.uci[R.j]===u){R.j++;return false}
+  V.uci.length=V.san.length=V.pos.length=R.j;                    // a different move replaces the rest of this side line
+  V.san.push(toSan(P,u));V.uci.push(u);V.pos.push(play(P,u));R.j++;
+  return true;                                                   // move list changed
+}
+function rpStep(R,d){
+  R.sel=null;
+  if(R.v<0){R.k=Math.max(0,Math.min(R.uci.length,R.k+d));return}
+  const V=R.vars[R.v],j=R.j+d;
+  if(j<=0){R.v=-1;R.k=V.from}else R.j=Math.min(V.uci.length,j);   // back from its first move: into the game
+}
+function rpNav(R,a){
+  R.sel=null;
+  if(a==='start'){R.v=-1;R.k=0}
+  else if(a==='end'){if(R.v<0)R.k=R.uci.length;else R.j=R.vars[R.v].uci.length}
+  else if(a==='prev')rpStep(R,-1);
+  else if(a==='next')rpStep(R,1);
+  else if(a==='main'&&R.v>=0){R.k=R.vars[R.v].from;R.v=-1}
+  else if(a==='del'&&R.v>=0){R.k=R.vars[R.v].from;R.vars.splice(R.v,1);R.v=-1}
+}
+const plyNo=(w0,i)=>Math.floor((i+(w0?0:1))/2)+1;
+const plyWhite=(w0,i)=>(i%2===0)===w0;
+// move list in pairs, with the time used per move; his moves marked; side lines inline in brackets
 function rpListHtml(R){
-  const g=R.g,col=R.col,w0=gPly0White(g);let h='',i=0;
+  const g=R.g,col=R.col,w0=gPly0White(g),n=R.san.length;let h='';
   const cell=k=>{
-    if(k>=R.san.length)return '<span></span>';
+    if(k>=n)return '<span></span>';
     const t=R.t[k],mineM=isMinePly(g,col,k);
     const cls=mineM&&t!=null?(t<5?' fast':t>=15?' slow':''):'';
-    return `<span class="mv${mineM?' me':''}" data-k="${k+1}">${esc(R.san[k])}<i class="t${cls}">${t==null?'':tFmt(t)}</i></span>`;
+    return `<span class="mv${mineM?' me':''}" data-k="${k+1}">${esc(deSan(R.san[k]))}<i class="t${cls}">${t==null?'':tFmt(t)}</i></span>`;
   };
-  if(!w0&&R.san.length){h+=`<div class="mrow"><span class="mno">1…</span><span></span>${cell(0)}</div>`;i=1}
-  for(;i<R.san.length;i+=2)h+=`<div class="mrow"><span class="mno">${Math.floor((i+(w0?0:1))/2)+1}.</span>${cell(i)}${cell(i+1)}</div>`;
+  const vars=from=>R.vars.map((V,i)=>V.from!==from||!V.uci.length?'':`<div class="vrow">(`+V.san.map((s,j)=>{
+      const ply=from+j,wh=plyWhite(w0,ply),num=wh?plyNo(w0,ply)+'. ':j===0?plyNo(w0,ply)+'… ':'';
+      return `<span class="vm" data-v="${i}" data-j="${j+1}">${num}${esc(deSan(s))}</span>`;
+    }).join(' ')+`)</div>`).join('');
+  const row=(no,a,b)=>`<div class="mrow"><span class="mno">${no}</span>${a}${b}</div>`;
+  let i=0;
+  if(!w0&&n){h+=row('1…','<span></span>',cell(0))+vars(0);i=1}
+  for(;i<n;i+=2){
+    const no=plyNo(w0,i)+'.',vw=vars(i);
+    if(vw&&i+1<n)h+=row(no,cell(i),'<span></span>')+vw+row(plyNo(w0,i)+'…','<span></span>',cell(i+1));   // side line instead of the white move: split the pair
+    else h+=row(no,cell(i),cell(i+1))+vw;
+    if(i+1<n)h+=vars(i+1);
+  }
+  h+=vars(n);   // side lines from the final position
   return h||'<p class="mute">Keine Züge.</p>';
 }
-function rpMark(R,L){
-  L.querySelectorAll('.mv.cur').forEach(e=>e.classList.remove('cur'));
-  const cur=L.querySelector(`.mv[data-k="${R.k}"]`);
+function rpMark(R,L,nav){
+  L.querySelectorAll('.cur').forEach(e=>e.classList.remove('cur'));
+  const cur=R.v<0?L.querySelector(`.mv[data-k="${R.k}"]`):L.querySelector(`.vm[data-v="${R.v}"][data-j="${R.j}"]`);
   if(cur){cur.classList.add('cur');const r=cur.getBoundingClientRect(),lr=L.getBoundingClientRect();if(r.top<lr.top||r.bottom>lr.bottom)L.scrollTop+=r.top-lr.top-lr.height/2}
-  else if(!R.k)L.scrollTop=0;
+  else if(R.v<0&&!R.k)L.scrollTop=0;
+  if(nav)nav.classList.toggle('invar',R.v>=0);   // "Zur Partie" / "Variante löschen" only inside a side line
 }
-// buttons |◀ ◀ ▶ ▶|, tap on a move, tap on the right/left half of the board, swipe
-function rpBind(boardEl,navEl,listEl,getR,go){
-  const step=d=>{const R=getR();if(R)go(R.k+d)};
+// buttons |◀ ◀ ▶ ▶| (+ Zur Partie / Variante löschen), tap on a move, swipe = step;
+// tap a piece and a square = play a move (both colours, only legal moves, promotion choice)
+function rpBind(boardEl,navEl,listEl,getR,redraw){
   navEl.addEventListener('click',e=>{const n=e.target.closest('[data-n]'),R=getR();if(!n||!R)return;
-    const a=n.dataset.n;go(a==='start'?0:a==='end'?R.uci.length:a==='prev'?R.k-1:R.k+1)});
-  listEl.addEventListener('click',e=>{const m=e.target.closest('[data-k]');if(m&&getR())go(+m.dataset.k)});
+    const del=n.dataset.n==='del';rpNav(R,n.dataset.n);redraw(del)});
+  listEl.addEventListener('click',e=>{const R=getR();if(!R)return;
+    const m=e.target.closest('[data-k]'),vm=e.target.closest('[data-v]');
+    if(m){R.v=-1;R.k=+m.dataset.k;R.sel=null;redraw()}else if(vm){R.v=+vm.dataset.v;R.j=+vm.dataset.j;R.sel=null;redraw()}});
   let x0=null,swiped=false;
   boardEl.addEventListener('touchstart',e=>{x0=e.touches[0].clientX;swiped=false},{passive:true});
-  boardEl.addEventListener('touchend',e=>{if(x0==null)return;const dx=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(dx)>40&&getR()){swiped=true;step(dx<0?1:-1)}});
-  boardEl.addEventListener('click',e=>{if(swiped){swiped=false;return}if(!getR())return;const r=boardEl.getBoundingClientRect();step(e.clientX>r.left+r.width/2?1:-1)});
+  boardEl.addEventListener('touchend',e=>{if(x0==null)return;const dx=e.changedTouches[0].clientX-x0;x0=null;const R=getR();if(Math.abs(dx)>60&&R){swiped=true;rpStep(R,dx<0?1:-1);redraw()}});
+  boardEl.addEventListener('click',e=>{
+    if(swiped){swiped=false;return}
+    const R=getR(),sq=e.target.closest('.sq');if(!R||!sq)return;
+    const P=rpPos(R),n=sq.dataset.s,p=pieceAt(P.b,n);
+    if(p&&isW(p)===P.w){R.sel=R.sel===n?null:n;redraw();return}   // a piece of the side to move
+    if(!R.sel)return;
+    const base=R.sel+n,cand=legal(P).filter(m=>m.slice(0,4)===base);
+    if(!cand.length){R.sel=null;redraw();return}                  // not a legal move: just deselect
+    if(cand.length>1){                                            // promotion
+      const white=P.w;
+      $('promoBtns').innerHTML=['q','r','b','n'].map(k=>`<button data-p="${k}"><span class="pc ${white?'w':'b'}${k}"></span></button>`).join('');
+      $('promoBtns').onclick=ev=>{const btn=ev.target.closest('[data-p]');if(!btn)return;modal('promoM',false);redraw(rpMove(R,base+btn.dataset.p))};
+      modal('promoM',true);return;
+    }
+    redraw(rpMove(R,cand[0]));
+  });
 }
 function openReview(g){
   RV=rpBuild(g);const col=RV.col;
   const op=g.players[col==='white'?'black':'white']||{},mine=g.players[col]||{},d=mine.ratingDiff,ce=coinEntry('g:'+g.id);
   $('rTitle').textContent='gegen '+(op.user?op.user.name:op.aiLevel?'Computer Stufe '+op.aiLevel:'?')+(op.rating?' ('+op.rating+')':'');
   $('rSub').innerHTML=esc(gResult(g,col)[0])+(typeof d==='number'?' · '+(d>0?'+'+d:d<0?'−'+(-d):'±0'):'')+(ce&&ce.n>0?` · <span class="coin"></span> +${ce.n}`:'')+` · ${col==='white'?'Weiß':'Schwarz'}`;
-  $('rlist').innerHTML=rpListHtml(RV);
-  show('review');rvRender();
+  show('review');rvRender(true);
 }
-function rvRender(){$('rboard').innerHTML=sqHtml(RV.pos[RV.k].b,RV.col==='black',{last:RV.k?RV.uci[RV.k-1]:null},null);rpMark(RV,$('rlist'))}
-function rvGo(k){RV.k=Math.max(0,Math.min(RV.uci.length,k));rvRender()}
-rpBind($('rboard'),$('rnav'),$('rlist'),()=>RV,rvGo);
-// the finished game on the game screen: same navigation
+function rvRender(list){
+  if(list)$('rlist').innerHTML=rpListHtml(RV);
+  $('rboard').innerHTML=sqHtml(rpPos(RV).b,RV.col==='black',{last:rpLast(RV)},RV.sel);rpMark(RV,$('rlist'),$('rnav'));
+}
+rpBind($('rboard'),$('rnav'),$('rlist'),()=>RV,rvRender);
+// the finished game on the game screen: the same (never on a running game)
 const gRp=()=>G&&G.ended&&G.rp&&G.rp.uci.length?G.rp:null;
-function gGo(k){const R=gRp();if(!R)return;R.k=Math.max(0,Math.min(R.uci.length,k));render()}
-rpBind($('board'),$('gnav'),$('glist'),gRp,gGo);
+function gRedraw(list){if(!gRp())return;if(list)$('glist').innerHTML=rpListHtml(G.rp);render()}
+rpBind($('board'),$('gnav'),$('glist'),gRp,gRedraw);
 addEventListener('keydown',e=>{
   const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(!d)return;
-  if(onScreen('review'))rvGo(RV.k+d);else if(onScreen('game')&&gRp())gGo(G.rp.k+d);
+  if(onScreen('review')&&RV){rpStep(RV,d);rvRender()}else if(onScreen('game')&&gRp()){rpStep(G.rp,d);render()}
 });
 
 /* ---------- registered arena: from Lichess, not only from the app ---------- */
@@ -1903,7 +1996,7 @@ $('pinOk').onclick=()=>{
   if($('pinAsk').value!==pin){msg('pinMsg','Falsche PIN.');return}
   modal('pinM',false);
   $('cPause').value=cfg.pause;$('cFrom').value=cfg.from;$('cOff').value=cfg.off;$('cPin').value='';msg('setMsg','');
-  $('cPzPause').value=cfg.pzPause;$('cPzConfirm').checked=cfg.pzConfirm;$('cCoinSound').checked=!!cfg.coinSound;
+  $('cPzPause').value=cfg.pzFirst;$('cPzConfirm').checked=cfg.pzConfirm;$('cCoinSound').checked=!!cfg.coinSound;
   $('pzScopeNote').textContent=PZ.noScope?'Der Token hat keine Puzzle-Rechte: Puzzles zählen nicht für die Puzzle-Wertung. Für die Wertung „Lichess-Konto trennen“ und einen neuen Token erstellen.':'';
   $('cMode').value=NET.mode;show('settings');renderDiag();
 };
@@ -1937,7 +2030,7 @@ $('setSave').onclick=()=>{
   const n=(id,lo,hi)=>Math.min(hi,Math.max(lo,parseInt($(id).value,10)||0));
   const np=$('cPin').value.trim();
   if(np&&!/^\d{4,}$/.test(np)){msg('setMsg','PIN: mindestens 4 Ziffern.');return}
-  cfg={pause:n('cPause',0,60),from:n('cFrom',1,60),off:n('cOff',0,600),pzPause:n('cPzPause',0,60),pzConfirm:$('cPzConfirm').checked,coinSound:$('cCoinSound').checked};store.set('cfg',cfg);
+  cfg={pause:n('cPause',0,60),from:n('cFrom',1,60),off:n('cOff',0,600),pzFirst:n('cPzPause',0,60),pzConfirm:$('cPzConfirm').checked,coinSound:$('cCoinSound').checked};store.set('cfg',cfg);
   if(np){pin=np;store.set('pin',np)}
   msg('setMsg','Gespeichert.');
 };
