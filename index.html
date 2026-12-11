@@ -121,6 +121,13 @@ ol{padding-left:22px}li{margin:6px 0}
 .prow .s{text-align:right;font-weight:700}
 .prow.me{background:rgba(95,154,42,.28)}
 
+/* ---- connection: rate-limit note + diagnostics ---- */
+#pauseNote{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:20;background:#e8b26b;color:#111;font-weight:700;padding:8px 16px;border-radius:20px;font-size:16px}
+#pauseNote[hidden]{display:none}
+select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#161514;color:var(--ink)}
+.diag{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:14px 0 0;font-size:15px}
+.diag dt{color:var(--mute)}.diag dd{margin:0;overflow-wrap:anywhere}
+
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
 .modal.on{display:flex}
 .modal .card{width:100%;max-width:420px}
@@ -226,8 +233,20 @@ ol{padding-left:22px}li{margin:6px 0}
     <div class="msg" id="setMsg"></div>
     <div class="row"><button class="pri" id="setSave">Speichern</button><button id="setBack">Zurück</button></div>
   </div>
+  <div class="card">
+    <b>Verbindung</b>
+    <label for="cMode">Verbindungsart</label>
+    <select id="cMode">
+      <option value="auto">Automatisch (empfohlen)</option>
+      <option value="xhr">Nur XHR-Stream (Test)</option>
+      <option value="fetch">Nur fetch-Stream (Test)</option>
+      <option value="poll">Nur Abfragen / Polling (Test)</option>
+    </select>
+    <dl class="diag" id="diag"></dl>
+  </div>
   <div class="card"><button class="warn" id="unlink" style="width:100%">Lichess-Konto trennen</button></div>
 </section>
+<div id="pauseNote" hidden>Kurze Pause …</div>
 
 <div class="modal" id="pinM"><div class="card">
   <b>Eltern-PIN</b>
@@ -264,7 +283,7 @@ const store={
 };
 let token=store.get('token',''), pin=store.get('pin','');
 let cfg=Object.assign({pause:10,from:5,off:60},store.get('cfg',{}));
-let me=null, evCtl=null, seekCtl=null, gameCtl=null, arenaId=null, arenaPoll=null, G=null;
+let me=null, myName='', evCtl=null, seekCtl=null, gameCtl=null, arenaId=null, arenaPoll=null, G=null;
 
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hdr=()=>({Authorization:'Bearer '+token});
@@ -274,29 +293,80 @@ const modal=(id,on)=>$(id).classList.toggle('on',on);
 
 async function errText(r){try{const j=await r.json();return j.error||JSON.stringify(j)}catch(e){return 'Fehler '+r.status}}
 async function httpErr(r){const e=new Error(await errText(r));e.status=r.status;return e}
+/* ---------- connection state (shown in the parent settings) ---------- */
+// mode: auto = XHR streams + polling safety net; xhr / fetch / poll = one transport only (for testing)
+const NET={mode:store.get('netMode','auto'),pauseUntil:0,
+  ev:{on:false,openAt:0,byteAt:0,lineAt:0,last:''},game:{on:false,openAt:0,byteAt:0,lineAt:0,last:''},seek:{on:false,openAt:0,byteAt:0,lineAt:0,last:''},
+  poll:{at:0,okAt:0,every:0}};
 // Lichess: after a 429, wait a full minute before calling the API again.
+function setPause(){NET.pauseUntil=Date.now()+61000;$('pauseNote').hidden=false}
+setInterval(()=>{if(NET.pauseUntil&&Date.now()>=NET.pauseUntil){NET.pauseUntil=0;$('pauseNote').hidden=true}},1000);
 const retryDelay=(e,d)=>e&&e.status===429?61000:d;
 async function api(path,opt={}){
   const r=await fetch(API+path,{...opt,headers:{...hdr(),...(opt.headers||{})}});
-  if(!r.ok)throw await httpErr(r);
+  if(!r.ok){if(r.status===429)setPause();throw await httpErr(r)}
   return r;
 }
-// idle: abort the stream if no bytes (incl. keep-alive newlines) arrive for that many ms.
-// Catches connections that silently die while the tablet sleeps.
-async function stream(path,onLine,signal,opt={},idle=0){
+// One interface, two transports. tag (ev/game/seek) feeds the diagnostics.
+// idle: give up if no bytes (incl. keep-alive newlines) arrive for that many ms,
+// which catches connections that silently die while the tablet sleeps.
+function stream(path,onLine,signal,opt={},idle=0,tag){
+  const st=NET[tag]||{};
+  const hooks={open(){st.on=true;st.got=false;st.openAt=Date.now()},bytes(){st.byteAt=Date.now();st.got=true},
+    line(l){st.lineAt=Date.now();st.last=l.type||'';onLine(l)}};
+  const p=(NET.mode==='fetch'?fetchStream:xhrStream)(path,hooks,signal,opt,idle);
+  p.then(()=>{st.on=false},()=>{st.on=false});
+  return p;
+}
+function splitLines(state,chunk,line){
+  state.buf+=chunk;let i;
+  while((i=state.buf.indexOf('\n'))>=0){
+    const s=state.buf.slice(0,i).trim();state.buf=state.buf.slice(i+1);
+    if(s){try{line(JSON.parse(s))}catch(e){console.error(e)}}
+  }
+}
+async function fetchStream(path,h,signal,opt,idle){
   const r=await fetch(API+path,{...opt,signal,headers:{...hdr(),...(opt.headers||{})}});
-  if(!r.ok)throw await httpErr(r);
-  const rd=r.body.getReader(),dec=new TextDecoder();let buf='',wd=null;
+  if(!r.ok){if(r.status===429)setPause();throw await httpErr(r)}
+  h.open();
+  const rd=r.body.getReader(),dec=new TextDecoder(),state={buf:''};let wd=null;
   const arm=()=>{if(!idle)return;clearTimeout(wd);wd=setTimeout(()=>{console.warn('stream idle, reconnecting',path);rd.cancel().catch(()=>{})},idle)};
   arm();
   try{for(;;){
-    const {done,value}=await rd.read();if(done)break;arm();
-    buf+=dec.decode(value,{stream:true});let i;
-    while((i=buf.indexOf('\n'))>=0){
-      const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
-      if(line){try{onLine(JSON.parse(line))}catch(e){console.error(e)}}
-    }
+    const {done,value}=await rd.read();if(done)break;arm();h.bytes();
+    splitLines(state,dec.decode(value,{stream:true}),h.line);
   }}finally{clearTimeout(wd)}
+}
+// XMLHttpRequest + onprogress: read new text from responseText as it grows.
+// Some browsers (Silk on Fire tablets) buffer fetch() streams; XHR progress events are older and more reliable.
+function xhrStream(path,h,signal,opt,idle){
+  return new Promise((resolve,reject)=>{
+    const x=new XMLHttpRequest(),state={buf:''};let pos=0,wd=null,done=false;
+    const finish=err=>{if(done)return;done=true;clearTimeout(wd);if(signal)signal.removeEventListener('abort',onAbort);err?reject(err):resolve()};
+    const onAbort=()=>{x.abort();const e=new Error('aborted');e.name='AbortError';finish(e)};
+    if(signal){if(signal.aborted){onAbort();return}signal.addEventListener('abort',onAbort)}
+    const arm=()=>{if(!idle)return;clearTimeout(wd);wd=setTimeout(()=>{console.warn('xhr idle, reconnecting',path);x.abort();finish()},idle)};
+    const ok=()=>x.status>=200&&x.status<300;
+    const feed=()=>{
+      const t=x.responseText;if(t.length<=pos)return;
+      const chunk=t.slice(pos);pos=t.length;arm();h.bytes();splitLines(state,chunk,h.line);
+      if(pos>4e6){x.abort();finish()}   // responseText only grows: reconnect before it gets big
+    };
+    x.open(opt.method||'GET',API+path,true);
+    x.setRequestHeader('Authorization','Bearer '+token);
+    let body=null;
+    if(opt.body instanceof URLSearchParams){x.setRequestHeader('Content-Type','application/x-www-form-urlencoded');body=opt.body.toString()}
+    x.onreadystatechange=()=>{if(x.readyState===2&&ok()){h.open();arm()}};
+    x.onprogress=()=>{if(ok())feed()};
+    x.onload=()=>{
+      if(ok()){feed();finish();return}
+      if(x.status===429)setPause();
+      let m='Fehler '+x.status;try{const j=JSON.parse(x.responseText);m=j.error||m}catch(e){}
+      const e=new Error(m);e.status=x.status;finish(e);
+    };
+    x.onerror=()=>finish(new Error('Netzwerkfehler'));
+    x.send(body);
+  });
 }
 
 /* ---------- start / setup ---------- */
@@ -304,7 +374,7 @@ async function start(){
   if(!token||!pin){show('setup');return}
   try{
     const a=await (await api('/api/account')).json();
-    me=a.id;$('hello').textContent='Hallo, '+a.username+'!';
+    me=a.id;myName=a.username;$('hello').textContent='Hallo, '+a.username+'!';
   }catch(e){
     // Only a rejected token sends the child to the parent setup screen;
     // no Wi-Fi yet (e.g. right after waking the tablet) just retries.
@@ -324,23 +394,23 @@ $('setupSave').onclick=()=>{
 
 /* ---------- event stream ---------- */
 function listen(){
-  if(evCtl||!token)return;
+  if(evCtl||!token||NET.mode==='poll')return;
   evCtl=new AbortController();
   stream('/api/stream/event',ev=>{
     if(ev.type==='gameStart'){
       const id=ev.game.gameId||ev.game.id;
       // Never jump away from a game that is still running (on every reconnect
       // Lichess re-announces all ongoing games, e.g. correspondence games).
-      if(!G||G.ended)openGame(id);
+      if((!G||G.ended)&&!doneIds.has(id))openGame(id);
     }
-  },evCtl.signal,{},30000).then(()=>3000,e=>retryDelay(e,3000))
+  },evCtl.signal,{},30000,'ev').then(()=>3000,e=>retryDelay(e,3000))
    .then(d=>{evCtl=null;if(token)setTimeout(listen,d)});
 }
 function reconnectAll(){
   if(!token)return;
   if(evCtl)evCtl.abort();else listen();
   if(G&&!G.ended)connectGame(G.id);
-  keepAwake();
+  P.last=0;keepAwake();
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&me)reconnectAll()});
 window.addEventListener('online',()=>{if(me)reconnectAll()});
@@ -364,9 +434,11 @@ document.querySelectorAll('[data-seek]').forEach(b=>b.onclick=()=>{
   $('waitCancel').textContent='Abbrechen';
   seekCtl=new AbortController();
   const body=new URLSearchParams({rated:'true',time:t,increment:inc,variant:'standard'});
-  stream('/api/board/seek',()=>{},seekCtl.signal,{method:'POST',body}).catch(e=>{
+  // the seek stays active only while this connection is open; its content does not matter
+  stream('/api/board/seek',()=>{},seekCtl.signal,{method:'POST',body},0,'seek').catch(e=>{
     if(e.name!=='AbortError'&&!G){show('home');msg('homeMsg','Suche fehlgeschlagen: '+e.message)}
   });
+  P.last=0;
   $('waitCancel').onclick=()=>{if(seekCtl)seekCtl.abort();seekCtl=null;show('home')};
 });
 
@@ -635,64 +707,171 @@ function applyUci(b,m){
 }
 const sqName=(x,y)=>'abcdefgh'[x]+(y+1);
 const pieceAt=(b,n)=>b[ry(n[1])][fx(n[0])];
+// Position = base board (G.fen, who moves first, its ply number) + G.moves (UCI) played from it.
+// The stream gives the start position + all moves; polling gives only the current board,
+// which then becomes the base with no moves on top. Both feed the same afterUpdate().
 function boardNow(extra){const b=fenBoard(G.fen);G.moves.forEach(m=>applyUci(b,m));if(extra)applyUci(b,extra);return b}
+const curPly=()=>G.basePly+G.moves.length;
+function boardFen(b){
+  let s='';
+  for(let y=7;y>=0;y--){let e=0;for(let x=0;x<8;x++){const p=b[y][x];if(!p)e++;else{if(e)s+=e;e=0;s+=p}}if(e)s+=e;if(y)s+='/'}
+  return s;
+}
 // whiteToMove: handles games that start from a custom position with black to move
 const whiteToMove=()=>(G.moves.length%2===0)===G.whiteFirst;
 const myTurn=()=>whiteToMove()===(G.color==='white');
 const isLocked=()=>G&&G.status==='started'&&Date.now()<G.lockUntil;
 
 /* ---------- game ---------- */
-function openGame(id){
+const doneIds=new Set();   // games that ended here: never reopen them from a stale list
+function openGame(id,polled){
   if(seekCtl){seekCtl.abort();seekCtl=null}
-  G={id,color:'white',fen:START,whiteFirst:true,moves:[],wtime:0,btime:0,stamp:Date.now(),status:'started',sel:null,pending:null,sending:false,lockUntil:0,lockedPly:-1,white:null,black:null,ended:false,gone:null};
+  G={id,color:'white',fen:START,whiteFirst:true,basePly:0,initFen:START,initWhite:true,initPly:0,moves:[],lastMove:null,
+    wtime:0,btime:0,stamp:Date.now(),status:'started',sel:null,pending:null,sending:false,lockUntil:0,lockedPly:-1,
+    white:null,black:null,ended:false,gone:null,inited:false,streamOk:false,streamStale:false,streamAt:0,oppUnknown:false,endCheckAt:0};
   modal('drawM',false);modal('resignM',false);modal('promoM',false);modal('pinM',false);msg('gmsg','');
-  show('game');render();connectGame(id);keepAwake();
+  show('game');
+  if(polled)onPoll(polled);else render();
+  connectGame(id);P.last=0;keepAwake();
 }
 function connectGame(id){
-  if(gameCtl)gameCtl.abort();const ctl=gameCtl=new AbortController();
+  if(gameCtl)gameCtl.abort();
+  if(G)G.streamOk=false;
+  if(NET.mode==='poll'){gameCtl=null;return}
+  const ctl=gameCtl=new AbortController();
   clearTimeout(connectGame.t);
-  stream('/api/board/game/stream/'+id,l=>onGameLine(id,l),ctl.signal,{},30000)
+  stream('/api/board/game/stream/'+id,l=>onGameLine(id,l),ctl.signal,{},30000,'game')
     .then(()=>2000,e=>{
-      if(e.name!=='AbortError'&&G&&G.id===id&&!G.ended)msg('gmsg','Verbindung unterbrochen – verbinde neu …');
+      if(e.name!=='AbortError'&&G&&G.id===id&&!G.ended&&!pollActive())msg('gmsg','Verbindung unterbrochen – verbinde neu …');
       return retryDelay(e,2000);
     })
     .then(d=>{
       // a newer connectGame() call replaced this stream, or the account was unlinked
       if(ctl!==gameCtl||!token)return;
+      if(G&&G.id===id)G.streamOk=false;
       if(G&&G.id===id&&!G.ended)connectGame.t=setTimeout(()=>{if(G&&G.id===id&&!G.ended)connectGame(id)},d);
     });
 }
+const fenPly=f=>(f.length>=6?(+f[5]-1)*2:0)+(f[1]==='b'?1:0);
 function onGameLine(id,l){
   if(!G||G.id!==id)return;
   if(l.type==='gameFull'){
     G.white=l.white||{};G.black=l.black||{};
     G.color=(G.black.id===me)?'black':'white';
     G.tour=l.tournamentId||null;G.rated=l.rated;
-    if(l.initialFen&&l.initialFen!=='startpos'){const f=l.initialFen.split(' ');G.fen=f[0];G.whiteFirst=f[1]!=='b'}
+    if(l.initialFen&&l.initialFen!=='startpos'){const f=l.initialFen.split(' ');G.initFen=f[0];G.initWhite=f[1]!=='b';G.initPly=fenPly(f)}
+    G.streamOk=true;
     onState(l.state);
   }else if(l.type==='gameState')onState(l);
   else if(l.type==='opponentGone'){G.gone=l.gone?Date.now()+(l.claimWinInSeconds||0)*1000:null;render()}
 }
+// from the game stream: exact move list and both clocks
 function onState(s){
-  G.moves=s.moves?s.moves.split(' '):[];
-  G.wtime=s.wtime;G.btime=s.btime;G.stamp=Date.now();G.status=s.status;G.winner=s.winner;
-  msg('gmsg','');
+  const mv=s.moves?s.moves.split(' '):[], prev=curPly(), ply=G.initPly+mv.length;
+  G.streamAt=Date.now();
+  if(s.status==='started'&&G.inited&&ply<prev)return;   // older than what polling already showed
+  if(ply>prev||!G.inited)G.streamStale=false;           // the stream brought the news first: it works
+  G.fen=G.initFen;G.whiteFirst=G.initWhite;G.basePly=G.initPly;G.lastMove=null;G.moves=mv;
+  G.wtime=s.wtime;G.btime=s.btime;G.stamp=Date.now();G.oppUnknown=false;G.inited=true;
   const oppDraw=G.color==='white'?s.bdraw:s.wdraw;
   modal('drawM',!!oppDraw&&s.status==='started');
+  afterUpdate(s.status,s.winner);
+}
+// from GET /api/account/playing: current board, whose turn, his own clock
+function onPoll(g){
+  if(!G.white){
+    const mine={id:me,name:myName},op=g.opponent||{},opp=op.ai?{aiLevel:op.ai}:{id:op.id,name:op.username,rating:op.rating};
+    G.color=g.color;G.white=g.color==='white'?mine:opp;G.black=g.color==='white'?opp:mine;
+    if(G.rated===undefined)G.rated=g.rated;
+    if(G.tour===undefined)G.tour=g.tournamentId||(g.source==='arena'?arenaId:null);
+  }
+  const f=String(g.fen||'').split(' '),board=f[0];
+  const wtm=f[1]?f[1]==='w':g.isMyTurn===(g.color==='white');
+  const myMs=(g.secondsLeft||0)*1000;
+  if(G.inited&&board===boardFen(boardNow())){        // nothing new on the board
+    if(pollActive()&&(!G.streamOk||G.streamStale)){setMyClock(myMs);tick()}
+    return;
+  }
+  let ply;
+  if(f.length>=6)ply=fenPly(f);
+  else if(!G.inited)ply=estimatePly(board,wtm);
+  else{ply=curPly()+1;if((ply%2===0)!==wtm)ply++}     // his move + the reply can both land between two polls
+  if(G.inited&&ply<=curPly())return;
+  if(G.inited&&G.streamOk)G.streamStale=true;          // polling saw it first: the stream is not delivering
+  G.fen=board;G.whiteFirst=wtm;G.basePly=ply;G.moves=[];G.lastMove=g.lastMove||null;
+  setMyClock(myMs);G.oppUnknown=true;G.inited=true;
+  afterUpdate('started');
+}
+function setMyClock(ms){if(G.color==='white')G.wtime=ms;else G.btime=ms;G.stamp=Date.now()}
+// first sight of a game via polling only: we know the board, not the move count
+function estimatePly(board,wtm){
+  const a=fenBoard(board),s=fenBoard(START);let d=0;
+  for(let y=0;y<8;y++)for(let x=0;x<8;x++)if(a[y][x]!==s[y][x])d++;
+  let p=Math.ceil(d/2);if((p%2===0)!==wtm)p++;return p;
+}
+function endGame(status,winner){G.status=status;G.winner=winner;afterUpdate(status,winner)}
+// shared by every mode: lock after the opponent's move, pending move, game end
+function afterUpdate(status,winner){
+  G.status=status;G.winner=winner;
+  msg('gmsg','');
   if(G.pending&&!myTurn()){G.pending=null;G.sending=false}
-  const ply=G.moves.length;
-  if(s.status==='started'&&myTurn()&&ply!==G.lockedPly){
-    G.lockedPly=ply;G.sel=null;G.pending=null;
+  const ply=curPly();
+  if(status==='started'&&myTurn()&&ply!==G.lockedPly){
+    G.lockedPly=ply;G.sel=null;G.pending=null;G.sending=false;
     const moveNo=Math.floor(ply/2)+1, myMs=G.color==='white'?G.wtime:G.btime;
     if(ply>0&&moveNo>=cfg.from&&cfg.pause>0&&myMs>cfg.off*1000){
       G.lockUntil=Date.now()+cfg.pause*1000;
       clearTimeout(G.lockT);G.lockT=setTimeout(render,cfg.pause*1000+50);
     }else G.lockUntil=0;
   }
-  if(s.status!=='started'&&!G.ended&&G.tour)G.showStand=true;   // arena game over: show the standings
-  if(s.status!=='started'&&!G.ended)startRating(G,s.status);
-  if(s.status!=='started'){G.ended=true;G.pending=null;G.gone=null;modal('promoM',false);modal('drawM',false);if(gameCtl)gameCtl.abort();keepAwake()}
+  if(status!=='started'&&!G.ended&&G.tour)G.showStand=true;   // arena game over: show the standings
+  if(status!=='started'&&!G.ended)startRating(G,status);
+  if(status!=='started'){G.ended=true;doneIds.add(G.id);G.pending=null;G.gone=null;modal('promoM',false);modal('drawM',false);if(gameCtl)gameCtl.abort();keepAwake()}
   render();
+}
+
+/* ---------- polling: safety net, or the main channel when streams deliver nothing ---------- */
+// one request at a time, never in parallel
+const P={busy:false,last:0};
+const onScreen=id=>$(id).classList.contains('on');
+// Lichess sends a keep-alive newline every few seconds: no bytes for 20 s = not working
+const evHealthy=()=>NET.ev.on&&NET.ev.got&&Date.now()-NET.ev.byteAt<20000;
+function pollEvery(){
+  if(!token||!me||NET.mode==='fetch'||NET.mode==='xhr')return 0;
+  if(G&&!G.ended)return NET.mode==='poll'||!G.streamOk||G.streamStale?1500:5000;
+  if(seekCtl||arenaId||onScreen('wait')||(G&&G.ended))return 2500;    // waiting for a game
+  return NET.mode==='poll'||!evHealthy()?10000:0;
+}
+const pollActive=()=>pollEvery()>0;
+setInterval(()=>{
+  const every=pollEvery();NET.poll.every=every;
+  if(!every||P.busy||Date.now()<NET.pauseUntil||document.visibilityState!=='visible')return;
+  if(Date.now()-P.last>=every)pollTick();
+},250);
+async function pollTick(){
+  P.busy=true;P.last=NET.poll.at=Date.now();const t0=Date.now();
+  try{
+    const j=await (await api('/api/account/playing?nb=50')).json();
+    NET.poll.okAt=Date.now();
+    await onPlaying(j.nowPlaying||[],t0);
+  }catch(e){}
+  finally{P.busy=false}
+}
+async function onPlaying(list,t0){
+  if(G&&!G.ended){
+    const g=list.find(x=>x.gameId===G.id);
+    if(g){if(!(G.streamAt>t0))onPoll(g)}           // skip if the stream delivered while we asked
+    else if(Date.now()-G.endCheckAt>2500){          // gone from the list: over? ask the game export
+      G.endCheckAt=Date.now();const g0=G;
+      try{
+        const j=await (await api('/game/export/'+g0.id,{headers:{Accept:'application/json'}})).json();
+        if(G===g0&&!G.ended&&j.status&&j.status!=='started'&&j.status!=='created')endGame(j.status,j.winner);
+      }catch(e){}
+    }
+    return;
+  }
+  const g=list.find(x=>x.speed!=='correspondence'&&!doneIds.has(x.gameId)&&(!G||x.gameId!==G.id));
+  if(g)openGame(g.gameId,g);
 }
 const pname=p=>!p?'…':p.aiLevel?'Computer Stufe '+p.aiLevel:(p.name||p.id||'?')+(p.rating?' ('+p.rating+')':'');
 const REASON={mate:'Schachmatt',resign:'Aufgabe',outoftime:'Zeit abgelaufen',timeout:'Gegner ist weg',stalemate:'Patt',draw:'Remis vereinbart',aborted:'Partie abgebrochen',noStart:'Partie nicht begonnen',insufficientMaterial:'Zu wenig Material'};
@@ -736,7 +915,7 @@ function rateHtml(r){
 function render(){
   if(!G)return;
   const b=boardNow(G.pending);
-  const all=G.pending?[...G.moves,G.pending]:G.moves, last=all[all.length-1]||'';
+  const all=G.pending?[...G.moves,G.pending]:G.moves, last=all[all.length-1]||G.lastMove||'';
   const flip=G.color==='black';let h='';
   for(let r=0;r<8;r++)for(let c=0;c<8;c++){
     const y=flip?r:7-r,x=flip?7-c:c,n=sqName(x,y),p=b[y][x];
@@ -781,11 +960,12 @@ function fmt(ms){
 function tick(){
   if(!G||!$('game').classList.contains('on'))return;
   let w=G.wtime,b=G.btime;
-  const running=G.status==='started'&&G.moves.length>=2;
+  const running=G.status==='started'&&curPly()>=2;
   if(running){const el=Date.now()-G.stamp;if(whiteToMove())w-=el;else b-=el}
   const mine=G.color==='white'?w:b, opp=G.color==='white'?b:w;
-  const myRun=running&&myTurn(), oppRun=running&&!myTurn();
-  $('myClk').textContent=fmt(mine);$('oppClk').textContent=fmt(opp);
+  // polling only knows his own clock; the opponent's shows "--:--" until a stream update
+  const myRun=running&&myTurn(), oppRun=running&&!myTurn()&&!G.oppUnknown;
+  $('myClk').textContent=G.inited?fmt(mine):'--:--';$('oppClk').textContent=G.oppUnknown||!G.inited?'--:--':fmt(opp);
   $('myClk').className='clk'+(myRun?(mine<30000?' low':' run'):'');
   $('oppClk').className='clk'+(oppRun?(opp<30000?' low':' run'):'');
   tickGone();
@@ -814,8 +994,8 @@ $('bar').addEventListener('click',async e=>{
   if(id==='undoBtn'){G.pending=null;G.sel=null;render()}
   else if(id==='sendBtn'&&G.pending&&!G.sending){
     G.sending=true;render();
-    try{await api(`/api/board/game/${G.id}/move/${G.pending}`,{method:'POST'})}
-    catch(err){G.pending=null;G.sending=false;msg('gmsg','Dieser Zug ist nicht erlaubt.');render()}
+    try{await api(`/api/board/game/${G.id}/move/${G.pending}`,{method:'POST'});P.last=0}   // poll right away
+    catch(err){G.pending=null;G.sending=false;msg('gmsg',err.status===429?'Kurze Pause …':'Dieser Zug ist nicht erlaubt.');render()}
   }else if(id==='standBtn'&&G){
     G.showStand=true;render();
   }else if(id==='claimBtn'&&G){
@@ -829,7 +1009,7 @@ $('promoCancel').onclick=()=>{modal('promoM',false);if(G){G.sel=null;render()}};
 $('resignBtn').onclick=()=>modal('resignM',true);
 $('resignNo').onclick=()=>modal('resignM',false);
 $('resignYes').onclick=async()=>{modal('resignM',false);if(!G)return;
-  try{await api(`/api/board/game/${G.id}/${G.moves.length<2?'abort':'resign'}`,{method:'POST'})}catch(e){msg('gmsg',e.message)}};
+  try{await api(`/api/board/game/${G.id}/${curPly()<2?'abort':'resign'}`,{method:'POST'});P.last=0}catch(e){msg('gmsg',e.message)}};
 $('drawYes').onclick=()=>{modal('drawM',false);if(G)api(`/api/board/game/${G.id}/draw/yes`,{method:'POST'}).catch(()=>{})};
 $('drawNo').onclick=()=>{modal('drawM',false);if(G)api(`/api/board/game/${G.id}/draw/no`,{method:'POST'}).catch(()=>{})};
 
@@ -840,8 +1020,34 @@ $('pinOk').onclick=()=>{
   if($('pinAsk').value!==pin){msg('pinMsg','Falsche PIN.');return}
   modal('pinM',false);
   $('cPause').value=cfg.pause;$('cFrom').value=cfg.from;$('cOff').value=cfg.off;$('cPin').value='';msg('setMsg','');
-  show('settings');
+  $('cMode').value=NET.mode;show('settings');renderDiag();
 };
+// connection mode: applied right away
+$('cMode').onchange=()=>{
+  NET.mode=$('cMode').value;store.set('netMode',NET.mode);
+  if(evCtl)evCtl.abort();else listen();
+  if(G&&!G.ended)connectGame(G.id);
+  P.last=0;renderDiag();
+};
+const clock=t=>t?new Date(t).toLocaleTimeString('de-AT'):'–';
+const ago=t=>t?` (vor ${Math.round((Date.now()-t)/1000)} s)`:'';
+function activeMode(){
+  const pollTxt=NET.poll.every?`Abfragen alle ${String(NET.poll.every/1000).replace('.',',')} s`:'';
+  if(NET.mode==='poll')return 'Nur Abfragen (Test) · '+(pollTxt||'gerade keine nötig');
+  if(NET.mode==='fetch'||NET.mode==='xhr')return `Nur ${NET.mode==='fetch'?'fetch':'XHR'}-Stream (Test)`;
+  const gameBad=G&&!G.ended&&(!G.streamOk||G.streamStale);
+  if(gameBad)return 'Automatisch: Abfragen übernehmen – Partie-Stream liefert nichts · '+pollTxt;
+  return 'Automatisch: XHR-Stream'+(pollTxt?' + Sicherheitsnetz ('+pollTxt+')':'');
+}
+function renderDiag(){
+  const conn=st=>!st.on?'nicht verbunden':!st.got?'verbunden, aber keine Daten ✗':Date.now()-st.byteAt>20000?'verbunden, Daten stocken ✗':'verbunden, Daten kommen an ✓';
+  const s=(st,label)=>`<dt>${label}</dt><dd>${conn(st)}${st.on&&st.openAt?' · seit '+clock(st.openAt):''}<br>letzte Daten:${clock(st.byteAt)}${ago(st.byteAt)}<br>letztes Ereignis: ${clock(st.lineAt)}${st.last?' '+esc(st.last):''}</dd>`;
+  $('diag').innerHTML=`<dt>Aktiv</dt><dd>${esc(activeMode())}</dd>`+s(NET.ev,'Ereignis-Stream')+s(NET.game,'Partie-Stream')+
+    `<dt>Abfragen</dt><dd>${NET.poll.every?'aktiv':'aus'} · letzte: ${clock(NET.poll.okAt)}${ago(NET.poll.okAt)}</dd>`+
+    (NET.pauseUntil?`<dt>Pause</dt><dd>bis ${clock(NET.pauseUntil)} (zu viele Anfragen)</dd>`:'')+
+    `<dt>Browser</dt><dd>${esc(navigator.userAgent)}</dd>`;
+}
+setInterval(()=>{if(onScreen('settings'))renderDiag()},1000);
 $('setSave').onclick=()=>{
   const n=(id,lo,hi)=>Math.min(hi,Math.max(lo,parseInt($(id).value,10)||0));
   const np=$('cPin').value.trim();
@@ -853,7 +1059,7 @@ $('setSave').onclick=()=>{
 $('setBack').onclick=()=>{show('home');loadArenas()};
 $('unlink').onclick=()=>{
   store.del('token');token='';me=null;
-  if(evCtl)evCtl.abort();if(gameCtl)gameCtl.abort();
+  if(evCtl)evCtl.abort();if(gameCtl)gameCtl.abort();if(seekCtl){seekCtl.abort();seekCtl=null}
   $('tokIn').value='';$('pinIn').value='';msg('setupMsg','');show('setup');
 };
 
