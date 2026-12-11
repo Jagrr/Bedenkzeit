@@ -248,6 +248,10 @@ textarea{font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;width:100%;min-heig
 /* ---- arena pause ---- */
 .bigbtn{width:100%;min-height:64px;font-size:22px;margin:10px 0}
 #waitCancel.small{background:transparent;border:1px solid var(--line);color:var(--mute);font-size:16px}
+/* backup due: a small dot on the parent button, the status line in orange */
+#openSettings.due::after{content:'';display:inline-block;width:10px;height:10px;border-radius:50%;background:#e8b26b;margin-left:10px;vertical-align:middle}
+.bkst{margin:8px 0;font-size:15px;color:var(--mute)}
+.bkst.due{color:#e8b26b}
 
 /* ---- schedule ---- */
 .tog{display:flex;align-items:center;gap:12px;min-height:48px;margin:4px 0;color:var(--ink);font-size:17px}
@@ -468,11 +472,13 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
     <button id="caBook" style="width:100%;margin-top:12px">Buchen</button>
     <div class="msg" id="caBookMsg"></div>
   </div>
-  <div class="card"><b>Sicherung</b>
-    <p class="mute" style="margin:6px 0">Mit diesem Code bleiben die Münzen erhalten, auch wenn die Browserdaten gelöscht werden. Code irgendwo speichern (z. B. als Notiz).</p>
+  <div class="card" id="bkCard"><b>Sicherung</b>
+    <p class="mute" style="margin:6px 0">Mit diesem Code bleiben Münzen, Lieblingspartien, Arenen und die Einstellungen erhalten, auch wenn die Browserdaten gelöscht werden. Code irgendwo speichern, z. B. als Notiz oder per E-Mail an dich. PIN und Token sind nicht darin.</p>
+    <div class="bkst" id="bkState2"></div>
     <textarea id="bkOut" readonly></textarea>
-    <button id="bkCopy" style="width:100%;margin-top:8px">Kopieren</button>
-    <label for="bkIn">Code wiederherstellen</label><textarea id="bkIn" placeholder="BZ1:…"></textarea>
+    <div class="row" style="margin-top:8px"><button id="bkCopy">Kopieren</button><button id="bkShare" hidden>Teilen</button></div>
+    <div class="mute" id="bkKeep" style="margin-top:8px"></div>
+    <label for="bkIn">Code wiederherstellen</label><textarea id="bkIn" placeholder="BZ2:…"></textarea>
     <button class="warn" id="bkRestore" style="width:100%;margin-top:8px">Wiederherstellen</button>
     <div class="msg" id="bkMsg"></div>
   </div>
@@ -481,6 +487,10 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
 <section class="screen" id="settings">
   <div class="topnav"><button class="homebtn" data-home>Startseite</button></div>
   <h1>Einstellungen</h1>
+  <p class="mute" id="verLine" style="margin:-4px 0 0"></p>
+  <div class="card" id="verNew" hidden><b id="verNewTxt"></b>
+    <p class="mute" style="margin:6px 0 10px">Laden, damit dieses Gerät die neue Version benutzt. Münzen und Einstellungen bleiben erhalten.</p>
+    <button class="pri" id="verLoad" style="width:100%">Neue Version laden</button></div>
   <div class="card">
     <label for="cPause">Sperre nach jedem Gegnerzug (Sekunden)</label><input id="cPause" type="number" inputmode="numeric" min="0" max="60">
     <label for="cFrom">Sperre ab Zug Nr.</label><input id="cFrom" type="number" inputmode="numeric" min="1" max="60">
@@ -497,6 +507,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
     <div class="row"><button class="pri" id="setSave">Speichern</button><button id="setBack">Zurück</button></div>
   </div>
   <div class="card"><button id="openCoinAdmin" style="width:100%"><span class="coin"></span> Münzen verwalten</button>
+    <div class="bkst" id="bkState"></div><button id="bkGo" style="width:100%" hidden>Zur Sicherung</button>
     <button id="favReset" style="width:100%;margin-top:10px">Lieblingspartien zurücksetzen</button><div class="msg" id="favResetMsg"></div></div>
   <div class="card">
     <b>Verbindung</b>
@@ -562,6 +573,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
 {
 const $=id=>document.getElementById(id);
 const API='https://lichess.org';
+const VERSION='2026-12-11.3';   // shown in the parent settings: change it with every upload
 const store={
   get(k,d){try{const v=localStorage.getItem('bz_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
   set(k,v){try{localStorage.setItem('bz_'+k,JSON.stringify(v))}catch(e){}},
@@ -670,7 +682,7 @@ async function start(){
     $('waitCancel').textContent='Nochmal versuchen';$('waitCancel').onclick=start;
     clearTimeout(start.t);start.t=setTimeout(start,retryDelay(e,5000));return;
   }
-  clearTimeout(start.t);show('home');loadArenas();listen();restoreArena();
+  clearTimeout(start.t);show('home');loadArenas();listen();restoreArena();keepData();
 }
 // A PIN that is already set can only be confirmed here, never replaced: otherwise a deleted
 // token would let anyone choose a new PIN. (Forgotten PIN: delete the site data in the browser.)
@@ -1964,7 +1976,7 @@ function openCoinAdmin(){
   for(const k of CA_NUM)$('cc_'+k).value=CC[k];
   $('caReward').value=CC.reward;$('caPrice').value=CC.price;
   ['caMsg','caRedeemMsg','caBookMsg','bkMsg'].forEach(i=>msg(i,''));$('bkIn').value='';$('caAdd').value='';$('caNote').value='';
-  caRefresh();show('coinAdmin');window.scrollTo(0,0);
+  caRefresh();keepInfo();show('coinAdmin');window.scrollTo(0,0);
 }
 function caRefresh(){
   const tot=coinTotal();$('caTotal').textContent=tot;
@@ -1972,7 +1984,7 @@ function caRefresh(){
   $('caRedeem').disabled=tot<CC.price;
   const red=LEDGER.filter(e=>e.kind==='redeem').slice().reverse();
   $('caRedeemList').innerHTML=red.length?'<div class="mute" style="margin-top:8px">Bisher eingelöst:</div>'+red.map(e=>`<div class="cl"><div class="ch"><span>${esc(e.label)}</span><span class="cn neg">−${Math.abs(e.n)}</span></div><div class="cd">${esc(dt(e.t))}</div></div>`).join(''):'';
-  $('bkOut').value=backupCode();
+  bkFill();bkStatus();
 }
 const posInt=(v,lo)=>Math.max(lo,parseInt(v,10)||0);
 function caReadReward(){CC.reward=$('caReward').value.trim()||COIN_DEF.reward;CC.price=posInt($('caPrice').value,1);store.set('coinCfg',CC)}
@@ -1992,23 +2004,86 @@ $('caBook').onclick=()=>{
   coinBook({kind:'manual',ref:'m:'+Date.now(),label:$('caNote').value.trim()||(n>0?'Von Hand dazu':'Von Hand abgezogen'),items:[],n});
   $('caAdd').value='';$('caNote').value='';caRefresh();msg('caBookMsg',`Gebucht. Jetzt ${coinTotal()} ${coinWord(coinTotal())}.`);
 };
-function backupCode(){
-  const j=JSON.stringify({v:1,ledger:LEDGER,cfg:CC,appGames:APPG,sent:SENT,sentSince:SENTSINCE,pzBest:PZ.best,favs:FAV,myArenas:MYA});
-  return 'BZ1:'+btoa(unescape(encodeURIComponent(j)));
+/* backup code: BZ2 = deflate-compressed JSON (BZ1, plain, is still read). It holds the coins,
+   coin rules, lock settings, favourites, arenas and best series. Never the PIN or the token. */
+function bkData(){
+  // games the app opened: only the recent ones and the favourites still matter (the "ohne Bedenkzeit" marker)
+  const ag=APPG.filter((id,i)=>i>=APPG.length-60||isFav(id)),sent={};for(const id of ag)if(SENT[id])sent[id]=SENT[id];
+  const {pause,from,off,quick,pzFirst,pzConfirm,coinSound,name}=cfg;
+  return {v:2,ledger:LEDGER,cc:CC,cfg:{pause,from,off,quick,pzFirst,pzConfirm,coinSound,name},
+    appGames:ag,sent,sentSince:SENTSINCE,pzBest:PZ.best,favs:FAV,myArenas:MYA};
+}
+const bkHash=s=>{let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0).toString(36)};
+const b64u=b=>{let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const unb64u=t=>{t=t.replace(/-/g,'+').replace(/_/g,'/');const s=atob(t+'==='.slice((t.length+3)%4)),b=new Uint8Array(s.length);for(let i=0;i<s.length;i++)b[i]=s.charCodeAt(i);return b};
+async function codeOf(json){
+  if(window.CompressionStream){
+    try{const z=new Blob([json]).stream().pipeThrough(new CompressionStream('deflate'));return 'BZ2:'+b64u(new Uint8Array(await new Response(z).arrayBuffer()))}catch(e){}
+  }
+  return 'BZ1:'+btoa(unescape(encodeURIComponent(json)));
+}
+async function readCode(s){
+  s=s.replace(/\s+/g,'');   // line breaks added by notes or mail apps
+  if(s.startsWith('BZ2:')){const z=new Blob([unb64u(s.slice(4))]).stream().pipeThrough(new DecompressionStream('deflate'));return JSON.parse(await new Response(z).text())}
+  if(s.startsWith('BZ1:'))return JSON.parse(decodeURIComponent(escape(atob(s.slice(4)))));
+  throw new Error('code');
+}
+let BK=store.get('bk',null);   // last backup the parent took: {at, hash, coins}
+let BKC={code:'',hash:''};     // the code on screen
+async function bkFill(){
+  const j=JSON.stringify(bkData()),code=await codeOf(j);
+  BKC={code,hash:bkHash(j)};$('bkOut').value=code;
+}
+function bkInfo(){
+  const hash=bkHash(JSON.stringify(bkData())),changed=!BK||BK.hash!==hash;
+  const worth=LEDGER.some(e=>e.n)||FAV.length>0;   // nothing to lose yet: no reminder
+  return {changed,due:worth&&changed&&(!BK||Date.now()-BK.at>7*864e5)};
+}
+// "due": something changed since the last backup, and that is a week or more ago (or never)
+function bkStatus(){
+  const i=bkInfo(),tot=coinTotal();
+  const t=!BK?'Sicherung: noch keine.':'Letzte Sicherung: '+dt(BK.at)+(i.changed?` – seitdem geändert (Münzen damals ${BK.coins}, jetzt ${tot}).`:' – aktuell.');
+  for(const id of ['bkState','bkState2']){$(id).textContent=t+(i.due?' Bitte neu sichern.':'');$(id).classList.toggle('due',i.due)}
+  $('bkGo').hidden=!i.changed;
+  $('openSettings').classList.toggle('due',i.due);
+}
+function bkSaved(){
+  if(!BKC.hash)return;
+  BK={at:Date.now(),hash:BKC.hash,coins:coinTotal()};store.set('bk',BK);bkStatus();
+}
+// ask the browser not to clear this site's data when space runs low (no prompt in Chrome/Silk)
+async function keepData(){try{if(navigator.storage&&navigator.storage.persist&&!(await navigator.storage.persisted()))await navigator.storage.persist()}catch(e){}}
+async function keepInfo(){
+  let p=null;try{p=navigator.storage&&navigator.storage.persisted?await navigator.storage.persisted():null}catch(e){}
+  $('bkKeep').textContent=p===true?'Der Browser hält diese Daten dauerhaft.':p===false?'Der Browser darf diese Daten bei Speicherplatzmangel löschen – darum den Code sichern.':'';
 }
 $('bkCopy').onclick=async()=>{
   const t=$('bkOut');
-  try{await navigator.clipboard.writeText(t.value);msg('bkMsg','Kopiert.')}
-  catch(e){t.focus();t.select();try{document.execCommand('copy');msg('bkMsg','Kopiert.')}catch(e2){msg('bkMsg','Bitte den Code markieren und kopieren.')}}
+  try{await navigator.clipboard.writeText(t.value);msg('bkMsg','Kopiert.');bkSaved()}
+  catch(e){t.focus();t.select();try{document.execCommand('copy');msg('bkMsg','Kopiert.');bkSaved()}catch(e2){msg('bkMsg','Bitte den Code markieren und kopieren.')}}
 };
-$('bkRestore').onclick=()=>{
+$('bkOut').addEventListener('copy',()=>{if($('bkOut').value)bkSaved()});   // copied by hand (long press → Kopieren)
+$('bkShare').hidden=!navigator.share;
+$('bkShare').onclick=async()=>{
+  try{await navigator.share({title:'Bedenkzeit-Sicherung',text:$('bkOut').value});msg('bkMsg','Geteilt.');bkSaved()}catch(e){}
+};
+$('bkGo').onclick=()=>{openCoinAdmin();$('bkCard').scrollIntoView()};
+function cfgClean(o){
+  const n=(v,lo,hi,d)=>{v=parseInt(v,10);return isNaN(v)?d:Math.min(hi,Math.max(lo,v))};
+  return {pause:n(o.pause,0,60,cfg.pause),from:n(o.from,1,60,cfg.from),off:n(o.off,0,600,cfg.off),quick:n(o.quick,0,900,cfg.quick),
+    pzFirst:n(o.pzFirst,0,60,cfg.pzFirst),pzConfirm:o.pzConfirm===undefined?cfg.pzConfirm:!!o.pzConfirm,coinSound:!!o.coinSound,
+    name:String(o.name||cfg.name||'Theo').slice(0,20)};
+}
+$('bkRestore').onclick=async()=>{
   let d;
-  try{const s=$('bkIn').value.trim();if(!s.startsWith('BZ1:'))throw 0;d=JSON.parse(decodeURIComponent(escape(atob(s.slice(4)))));if(!d||!Array.isArray(d.ledger))throw 0}
+  try{d=await readCode($('bkIn').value.trim());if(!d||!Array.isArray(d.ledger))throw 0}
   catch(e){msg('bkMsg','Dieser Code ist ungültig.');return}
-  const tot=d.ledger.reduce((s,e)=>s+(+e.n||0),0);
-  if(!confirm(`Münzstand ${tot} aus dem Code übernehmen? Der jetzige Stand (${coinTotal()}) wird ersetzt.`))return;
+  const tot=d.ledger.reduce((s,e)=>s+(+e.n||0),0),withCfg=d.v>=2&&d.cfg&&typeof d.cfg==='object';
+  if(!confirm(`Münzstand ${tot} aus dem Code übernehmen? Der jetzige Stand (${coinTotal()}) wird ersetzt.`+(withCfg?' Die Einstellungen (Sperre usw.) kommen ebenfalls aus dem Code.':'')))return;
   LEDGER=d.ledger;store.set('coins',LEDGER);
-  if(d.cfg){CC=Object.assign({},COIN_DEF,d.cfg);store.set('coinCfg',CC)}
+  const cc=d.v>=2?d.cc:d.cfg;   // version 1 kept the coin rules under "cfg"
+  if(cc){CC=Object.assign({},COIN_DEF,cc);store.set('coinCfg',CC)}
+  if(withCfg){cfg=Object.assign(cfg,cfgClean(d.cfg));store.set('cfg',cfg);setHello()}
   if(Array.isArray(d.appGames)){APPG=[...new Set([...APPG,...d.appGames])];store.set('appGames',APPG)}
   if(d.sent&&typeof d.sent==='object'){for(const k in d.sent)SENT[k]=Math.max(SENT[k]||0,+d.sent[k]||0);store.set('sent',SENT)}
   if(d.sentSince>0&&d.sentSince<SENTSINCE){SENTSINCE=d.sentSince;store.set('sentSince',SENTSINCE)}
@@ -2022,7 +2097,7 @@ $('openCoinAdmin').onclick=openCoinAdmin;
 
 /* ---------- recent games ("Letzte Partien") ---------- */
 let recentAt=0,recentData=[];
-function onHome(){updCoinTotal();if(recentData.length)renderRecent();loadRecent();loadRating();renderFavs();renderFinHome();loadMyArenas()}
+function onHome(){updCoinTotal();if(recentData.length)renderRecent();loadRecent();loadRating();renderFavs();renderFinHome();loadMyArenas();bkStatus()}
 async function loadRecent(force){
   if(!token||!myName)return;
   if(!force&&Date.now()-recentAt<15000){renderRecent();return}
@@ -2602,8 +2677,18 @@ $('pinOk').onclick=()=>{
   $('cName').value=cfg.name||'';$('acctName').textContent=myName?'Lichess-Konto: '+myName:'';
   $('cPzPause').value=cfg.pzFirst;$('cPzConfirm').checked=cfg.pzConfirm;$('cCoinSound').checked=!!cfg.coinSound;
   $('pzScopeNote').textContent=PZ.noScope?'Der Token hat keine Puzzle-Rechte: Puzzles zählen nicht für die Puzzle-Wertung. Für die Wertung „Lichess-Konto trennen“ und einen neuen Token erstellen.':'';
-  $('cMode').value=NET.mode;show('settings');renderDiag();
+  $('cMode').value=NET.mode;show('settings');renderDiag();bkStatus();verCheck();
 };
+// which version runs here, and whether a newer one is online (GitHub Pages caches the page ~10 min)
+async function verCheck(){
+  $('verLine').textContent='Version '+VERSION;$('verNew').hidden=true;
+  try{
+    const r=await fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'});
+    const m=r.ok&&(await r.text()).match(/const VERSION='(\d[^']*)'/);
+    if(m&&m[1]!==VERSION){$('verNewTxt').textContent='Neue Version online: '+m[1];$('verNew').hidden=false}
+  }catch(e){}
+}
+$('verLoad').onclick=()=>location.replace(location.pathname+'?v='+Date.now());
 // connection mode: applied right away
 $('cMode').onchange=()=>{
   NET.mode=$('cMode').value;store.set('netMode',NET.mode);
@@ -2636,7 +2721,7 @@ $('setSave').onclick=()=>{
   if(np&&!/^\d{4,}$/.test(np)){msg('setMsg','PIN: mindestens 4 Ziffern.');return}
   cfg={pause:n('cPause',0,60),from:n('cFrom',1,60),off:n('cOff',0,600),quick:n('cQuick',0,900),pzFirst:n('cPzPause',0,60),pzConfirm:$('cPzConfirm').checked,coinSound:$('cCoinSound').checked,name:$('cName').value.trim()||'Theo'};store.set('cfg',cfg);setHello();
   if(np){pin=np;store.set('pin',np)}
-  msg('setMsg','Gespeichert.');
+  msg('setMsg','Gespeichert.');bkStatus();   // the settings are part of the backup
 };
 $('setBack').onclick=()=>{show('home');loadArenas()};
 $('unlink').onclick=()=>{
