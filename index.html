@@ -220,10 +220,6 @@ textarea{font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;width:100%;min-heig
 .rg .unfav{grid-row:1/3;grid-column:3;min-height:48px;padding:0;font-size:26px;background:transparent;color:#ffd75e}
 .fstar{color:#ffd75e;margin-left:6px}
 /* ---- arena final result ---- */
-.finhome{display:flex;align-items:center;gap:12px;background:#2c4426;box-shadow:inset 5px 0 0 var(--acc)}
-.finhome .fht{flex:1}
-.finhome #finHomeGo{flex:none}
-.finx{flex:none;min-width:48px;padding:0;font-size:28px;line-height:1;background:transparent;color:var(--mute)}
 .fime .fbig{font:800 30px/1.2 system-ui,-apple-system,Roboto,sans-serif}
 .fime .fbig .fp{color:var(--mute);font-weight:700;white-space:nowrap}
 .fime .fline{margin-top:8px;font-size:18px}
@@ -337,7 +333,6 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
 
 <section class="screen" id="home">
   <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><h1 id="hello" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Hallo!</h1><button class="coinbtn" id="coinBtn"><span class="coin"></span> <span id="coinTotal">0</span></button></div>
-  <div class="card finhome" id="finHome" hidden><div class="fht"><b>Die Arena ist beendet</b><div class="mute" id="finHomeName"></div></div><button class="pri" id="finHomeGo">Endergebnis ansehen</button><button class="finx" id="finHomeX" aria-label="Hinweis schließen">×</button></div>
   <div class="card">
     <b>Schnelle Partie</b> <span class="mute">· gewertet</span>
     <div class="row" style="margin-top:10px">
@@ -573,7 +568,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
 {
 const $=id=>document.getElementById(id);
 const API='https://lichess.org';
-const VERSION='2026-12-11.3';   // shown in the parent settings: change it with every upload
+const VERSION='2026-12-12.1';   // shown in the parent settings: change it with every upload
 const store={
   get(k,d){try{const v=localStorage.getItem('bz_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
   set(k,v){try{localStorage.setItem('bz_'+k,JSON.stringify(v))}catch(e){}},
@@ -2097,7 +2092,7 @@ $('openCoinAdmin').onclick=openCoinAdmin;
 
 /* ---------- recent games ("Letzte Partien") ---------- */
 let recentAt=0,recentData=[];
-function onHome(){updCoinTotal();if(recentData.length)renderRecent();loadRecent();loadRating();renderFavs();renderFinHome();loadMyArenas();bkStatus()}
+function onHome(){updCoinTotal();if(recentData.length)renderRecent();loadRecent();loadRating();renderFavs();loadMyArenas();bkStatus()}
 async function loadRecent(force){
   if(!token||!myName)return;
   if(!force&&Date.now()-recentAt<15000){renderRecent();return}
@@ -2272,10 +2267,9 @@ $('favResetNo').onclick=()=>$('favResetM').classList.remove('on');
 $('favResetM').addEventListener('click',e=>{if(e.target.id==='favResetM')$('favResetM').classList.remove('on')});
 $('favResetYes').onclick=()=>{FAV=[];store.set('favs',FAV);$('favResetM').classList.remove('on');msg('favResetMsg','Alle Sterne entfernt.')};
 
-/* ---------- arenas he played: final result, "Meine Arenen", notice when one ends ---------- */
+/* ---------- arenas he played: final result, "Meine Arenen" ---------- */
 let MYA=store.get('myArenas',[]);if(!Array.isArray(MYA))MYA=[];   // joined through the app: [{id,name,startsAt,finishesAt,at}]
-let FSEEN=store.get('finSeen',[]);if(!Array.isArray(FSEEN))FSEEN=[];   // final results he has looked at (or dismissed)
-let FSINCE=store.get('finSince',0);if(!FSINCE){FSINCE=Date.now();store.set('finSince',FSINCE)}   // no notices for older arenas
+store.del('finSeen');store.del('finSince');   // left over from the removed home notice
 const nWord=(n,one,many)=>n+' '+(n===1?one:many);
 function myaAdd(id,name){
   const t=arenaAll.find(x=>x.id===id)||planData.find(x=>x.id===id)||{};
@@ -2286,20 +2280,6 @@ function myaAdd(id,name){
   if(t.startsAt&&!e.startsAt){e.startsAt=t.startsAt;e.finishesAt=t.finishesAt;ch=true}
   if(ch)store.set('myArenas',MYA);
 }
-// home notice
-const FIN={id:null,name:''};
-function renderFinHome(){
-  const on=!!(FIN.id&&!FSEEN.includes(FIN.id));
-  $('finHome').hidden=!on;if(on)$('finHomeName').textContent=FIN.name||'';
-}
-function finShow(id,name){if(!id||FSEEN.includes(id))return;FIN.id=id;FIN.name=name||'';if(onScreen('home'))renderFinHome()}
-function finSeen(id){
-  if(!FSEEN.includes(id)){FSEEN.push(id);FSEEN=FSEEN.slice(-100);store.set('finSeen',FSEEN)}
-  if(FIN.id===id)FIN.id=null;
-  renderFinHome();
-}
-$('finHomeGo').onclick=()=>{if(FIN.id)openFinal(FIN.id)};
-$('finHomeX').onclick=()=>{if(FIN.id)finSeen(FIN.id)};
 // the arena he is in has just ended (seen by syncArena or on start)
 function finLive(id,name){
   if(onScreen('wait')){
@@ -2308,13 +2288,12 @@ function finLive(id,name){
     $('waitCancel').textContent='Zum Menü';$('waitCancel').onclick=()=>{hideWaitStand();show('home');loadArenas()};
   }
   if(G&&G.tour===id){G.tourDone=true;if(G.ended)render()}   // finished board: "Endergebnis ansehen"
-  finShow(id,name);   // and on the home screen until he has looked at it
 }
-// "Meine Arenen": the arenas he played (Lichess list; the arenas joined here as fallback)
-const MA={at:0,list:[],ok:false,busy:false};
+// "Meine Arenen": the last 3 arenas he played (Lichess list; the arenas joined here as fallback)
+const MA={at:0,list:[],ok:false,busy:false},MA_SHOW=3;
 async function loadMyArenas(force){
   if(!token||!myName||MA.busy)return;
-  if(!force&&Date.now()-MA.at<120000){renderMyArenas();finCheck();return}
+  if(!force&&Date.now()-MA.at<120000){renderMyArenas();return}
   MA.busy=true;
   try{
     const r=await api(`/api/user/${encodeURIComponent(myName)}/tournament/played?nb=10`,{headers:{Accept:'application/x-ndjson'}});
@@ -2323,12 +2302,11 @@ async function loadMyArenas(force){
   }catch(e){if(!MA.at)MA.ok=false}
   MA.busy=false;
   if(onScreen('home'))renderMyArenas();
-  finCheck();
 }
 function renderMyArenas(){
-  const items=MA.ok?MA.list.map(it=>{const t=it.tournament,p=it.player||{};
+  const items=MA.ok?MA.list.slice(0,MA_SHOW).map(it=>{const t=it.tournament,p=it.player||{};
       return {id:t.id,name:t.fullName,st:t.startsAt,status:t.status,nb:t.nbPlayers,rank:p.rank,score:p.score,games:p.games}})
-    :MYA.slice(0,10).map(x=>({id:x.id,name:x.name||'Arena',st:x.startsAt||x.at,status:0}));
+    :MYA.slice(0,MA_SHOW).map(x=>({id:x.id,name:x.name||'Arena',st:x.startsAt||x.at,status:0}));
   $('myaBox').hidden=!items.length;
   $('mya').innerHTML=items.map(i=>{
     const right=i.status===30?(i.rank?`Platz ${i.rank} von ${i.nb}`:'beendet'):i.status===20?'läuft':i.status===10?'Start '+hm(i.st):'Ergebnis ansehen';
@@ -2342,35 +2320,12 @@ $('mya').addEventListener('click',e=>{
   const r=e.target.closest('[data-ma]');if(!r)return;const id=r.dataset.ma,st=+r.dataset.st;
   if(st===30||st===0)openFinal(id);else if(regOf(id))openRegArena(id);else openArenaDetail(id,'home');
 });
-// on start / home: an arena he played in that has ended since (and he has not looked at)
-const FINCHK=new Set();
-async function finCheck(){
-  if(FIN.id&&!FSEEN.includes(FIN.id)){if(onScreen('home'))renderFinHome();return}
-  let best=null;
-  const consider=(id,name,end)=>{if(id&&!FSEEN.includes(id)&&end>FSINCE&&(!best||end>best.end))best={id,name,end}};
-  for(const it of MA.list){const t=it.tournament,p=it.player||{};
-    if(t.status===30&&(p.games>0||MYA.some(x=>x.id===t.id)))consider(t.id,t.fullName,t.finishesAt)}
-  // joined here but not in the Lichess list: ask the arena itself (once per session)
-  for(const x of MYA.slice(0,5)){
-    if(FSEEN.includes(x.id)||FINCHK.has(x.id)||MA.list.some(it=>it.tournament.id===x.id))continue;
-    if(x.finishesAt&&(x.finishesAt>Date.now()||x.finishesAt<=FSINCE))continue;
-    FINCHK.add(x.id);
-    try{
-      const t=await (await api('/api/tournament/'+x.id)).json();
-      const st=typeof t.startsAt==='string'?Date.parse(t.startsAt):t.startsAt,end=st&&t.minutes?st+t.minutes*6e4:0;
-      if(end&&!x.finishesAt){x.startsAt=st;x.finishesAt=end;store.set('myArenas',MYA)}
-      if(t.isFinished)consider(x.id,t.fullName||x.name,end||Date.now());
-    }catch(e){if(e.status===429)break}
-  }
-  if(best)finShow(best.id,best.name);
-}
-
 /* ---------- final result of an arena ("Endergebnis") ---------- */
 const FI={id:null,name:'',nb:0,pages:0,loading:false,rank:0,jumping:false};
 const fiOn=()=>onScreen('final');
 const ndjson=txt=>txt.split('\n').map(s=>{try{return s.trim()&&JSON.parse(s)}catch(e){return null}}).filter(Boolean);
 async function openFinal(id){
-  finSeen(id);clearInterval(AD.timer);
+  clearInterval(AD.timer);
   const it=MA.list.find(x=>x.tournament.id===id),known=it?it.tournament:(MYA.find(x=>x.id===id)||{});
   Object.assign(FI,{id,name:known.fullName||known.name||'Arena',nb:known.nbPlayers||0,pages:0,loading:false,
     rank:(it&&it.player&&it.player.rank)||0,score:it&&it.player?it.player.score:null,jumping:false});
