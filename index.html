@@ -720,9 +720,10 @@ window.addEventListener('online',()=>{if(me)reconnectAll()});
 /* keep the screen on during a game, so the connection does not die mid-game */
 let wake=null;
 async function keepAwake(){
-  // also while active in an arena between games: a screen going off would pause him
-  const arenaWait=arenaId&&!arenaPaused&&(onScreen('wait')||(G&&G.ended));
-  const want=((G&&!G.ended)||arenaWait)&&document.visibilityState==='visible';
+  // also while active in an arena between games (a screen going off would pause him), while he is
+  // registered for one that has not started (so the app is there at the start), and while searching
+  const arenaWait=arenaId&&!arenaPaused&&(onScreen('wait')||(G&&G.ended)||!arenaLive());
+  const want=((G&&!G.ended)||arenaWait||seekCtl)&&document.visibilityState==='visible';
   try{
     if(want&&!wake&&navigator.wakeLock){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{wake=null})}
     else if(!want&&wake){await wake.release();wake=null}
@@ -730,20 +731,46 @@ async function keepAwake(){
 }
 
 /* ---------- quick game ---------- */
+// The seek stays active only while its connection is open (its content does not matter).
+// Lichess closes it when a game starts or the seek expires, and a dropped connection ends it too:
+// if no game came, the search simply starts again. Three quick ends in a row: give up and say so.
+let seekQuick=0;
+function seek(t,inc){
+  const ctl=seekCtl=new AbortController(),t0=Date.now();
+  const body=new URLSearchParams({rated:'true',time:t,increment:inc,variant:'standard'});
+  stream('/api/board/seek',()=>{},ctl.signal,{method:'POST',body},0,'seek').then(()=>null,e=>e).then(async e=>{
+    if(ctl!==seekCtl||(e&&e.name==='AbortError'))return;   // cancelled, or a game started
+    const quick=Date.now()-t0<20000,refused=e&&e.status&&e.status!==429;
+    if(!refused){
+      // a game that just started comes in through the event stream or polling: wait for that first
+      await freshPoll(5000);
+      if(ctl!==seekCtl||(G&&!G.ended))return;
+    }
+    seekQuick=quick?seekQuick+1:0;
+    if(refused||seekQuick>=3){
+      seekCtl=null;keepAwake();
+      if(onScreen('wait')){show('home');msg('homeMsg','Suche beendet: '+(refused?e.message:'keine Verbindung zu Lichess')+'. Tippe nochmal auf die Bedenkzeit.')}
+      return;
+    }
+    if(e)$('waitS').textContent='Verbindung unterbrochen – ich suche weiter …';
+    if(e&&e.status===429)await new Promise(r=>setTimeout(r,61000));
+    if(ctl===seekCtl&&(!G||G.ended))seek(t,inc);
+  });
+  P.last=0;keepAwake();
+}
+// resolves once a /api/account/playing poll that started after now has finished (at most ms)
+async function freshPoll(ms){
+  const t0=Date.now();P.last=0;
+  while(Date.now()-t0<ms&&!(NET.poll.at>t0&&NET.poll.okAt>=NET.poll.at))await new Promise(r=>setTimeout(r,200));
+}
 document.querySelectorAll('[data-seek]').forEach(b=>b.onclick=()=>{
   const [t,inc]=b.dataset.seek.split(',');
   msg('homeMsg','');hideWaitStand();show('wait');
   $('waitT').textContent=`Suche Gegner (${t} + ${inc})`;
   $('waitS').textContent='Gewertete Partie. Das kann ein bisschen dauern …';
   $('waitCancel').textContent='Abbrechen';
-  seekCtl=new AbortController();
-  const body=new URLSearchParams({rated:'true',time:t,increment:inc,variant:'standard'});
-  // the seek stays active only while this connection is open; its content does not matter
-  stream('/api/board/seek',()=>{},seekCtl.signal,{method:'POST',body},0,'seek').catch(e=>{
-    if(e.name!=='AbortError'&&!G){show('home');msg('homeMsg','Suche fehlgeschlagen: '+e.message)}
-  });
-  P.last=0;
-  $('waitCancel').onclick=()=>{if(seekCtl)seekCtl.abort();seekCtl=null;show('home')};
+  $('waitCancel').onclick=()=>{if(seekCtl)seekCtl.abort();seekCtl=null;keepAwake();show('home')};
+  seekQuick=0;seek(t,inc);
 });
 
 /* ---------- arenas ---------- */
@@ -776,11 +803,14 @@ $('reload').onclick=loadArenas;
 let homeArenas=[];
 $('arenas').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;
   if(regOf(b.dataset.a))openRegArena(b.dataset.a);else openArenaDetail(b.dataset.a,'home')});
-async function joinArena(id,name,msgId='homeMsg'){
+// st: {started, startsAt} of the arena, as far as the screen that joins knows it
+async function joinArena(id,name,msgId='homeMsg',st={}){
   msg(msgId,'');
   try{
     await joinCall(id);
-    regSet(id,{withdraw:false});setArena(id,name,false);showArenaWait(name);pollArena();
+    pauseOther(id);
+    regSet(id,{withdraw:false});arenaStarted=!!st.started;arenaStartsAt=st.startsAt||0;
+    setArena(id,name,false);showArenaWait(name);pollArena(true);
     return true;
   }catch(e){msg(msgId,'Beitreten nicht möglich: '+e.message);return false}
 }
@@ -788,8 +818,17 @@ const joinCall=id=>api(`/api/tournament/${id}/join`,{method:'POST',body:new URLS
 // In a running arena, withdraw only pauses him: his points stay and "join" lets him continue.
 const withdrawCall=(id,keepalive)=>api(`/api/tournament/${id}/withdraw`,{method:'POST',keepalive:!!keepalive});
 // the joined arena (and whether he paused) survives an app reload, so home can offer its "Tabelle"
-let arenaName='',arenaPaused=false,arenaStarted=true;
+let arenaName='',arenaPaused=false,arenaStarted=true,arenaStartsAt=0,arenaWaitOn=false,arenaSetAt=0;
+// Before the start he stays registered whatever he does (Startseite, other app, screen off):
+// for an arena that has not begun, Lichess treats "withdraw" as leaving it for good.
+const arenaLive=()=>arenaStarted||(arenaStartsAt>0&&Date.now()>arenaStartsAt+3000);
+// only one arena at a time: a running one he is active in is paused before switching
+// (one that has not started keeps his registration)
+function pauseOther(id){if(arenaId&&arenaId!==id&&!arenaPaused&&arenaLive()){const old=arenaId;regSet(old,{withdraw:true});withdrawCall(old).catch(()=>{})}}
+// started / start time from GET /api/tournament/{id}
+function arenaTimes(t){arenaStarted=!!t.isStarted;arenaStartsAt=t.isStarted?0:t.secondsToStart>0?Date.now()+t.secondsToStart*1000:(Date.parse(t.startsAt)||+t.startsAt||0)}
 function setArena(id,name,paused){
+  if(id&&id!==arenaId)arenaSetAt=Date.now();
   arenaId=id;arenaName=id?(name||arenaName):'';arenaPaused=!!(id&&paused);
   if(id){store.set('arena',{id,name:arenaName,paused:arenaPaused});myaAdd(id,arenaName)}else store.del('arena');
   $('openStand').hidden=!id;
@@ -802,26 +841,32 @@ async function restoreArena(){
     const t=await (await api('/api/tournament/'+a.id)).json();
     // "me" is there while he is in the arena; me.withdraw = paused
     if(!t.isFinished&&t.me){
-      arenaStarted=!!t.isStarted;setArena(a.id,a.name,!!t.me.withdraw);pollArena();
+      arenaTimes(t);setArena(a.id,a.name,!!t.me.withdraw);pollArena();
       if(!t.me.withdraw&&onScreen('home'))showArenaWait();   // still active: show it, not the menu
-    }else{setArena(null);if(t.isFinished){myaAdd(a.id,t.fullName||a.name);finLive(a.id,t.fullName||a.name)}}
+    }else{
+      setArena(null);
+      if(t.isFinished){myaAdd(a.id,t.fullName||a.name);finLive(a.id,t.fullName||a.name)}
+      else toast('Nicht mehr angemeldet: '+(t.fullName||a.name||'Arena'));
+    }
   }catch(e){if(e.status===404)setArena(null)}
 }
 function showArenaWait(name){
   show('wait');$('waitT').textContent=name||arenaName||'Arena';
-  $('waitPause').hidden=false;$('waitFinal').hidden=true;
+  arenaWaitOn=true;$('waitFinal').hidden=true;
   $('waitCancel').textContent='Arena verlassen';$('waitCancel').classList.add('small');$('waitCancel').onclick=leaveArena;
   $('waitStand').hidden=false;standShow($('waitStand'),arenaId);
   renderArenaState();keepAwake();
 }
-function hideWaitStand(){$('waitStand').hidden=true;$('waitPause').hidden=true;$('waitFinal').hidden=true;$('waitCancel').classList.remove('small')}
-// state text + Pausieren / Nächste Partie on the arena screen
+function hideWaitStand(){arenaWaitOn=false;$('waitStand').hidden=true;$('waitPause').hidden=true;$('waitFinal').hidden=true;$('waitCancel').classList.remove('small')}
+// state text + Pausieren / Nächste Partie on the arena screen (no pausing before the start)
 function renderArenaState(){
+  const live=arenaLive(),on=arenaWaitOn&&!!arenaId;
   const t=arenaPaused?'<b>Pausiert</b> – tippe auf „Nächste Partie“, wenn du bereit bist.'
-    :!arenaStarted?'Du spielst mit – die Arena hat noch nicht begonnen. Es geht automatisch los.'
+    :!live?'<b>Angemeldet</b> – die Arena hat noch nicht begonnen. Du bleibst angemeldet, auch auf der Startseite. Sei zum Start hier, dann geht es von selbst los.'
     :'Suche Gegner …';
-  if(!$('waitPause').hidden&&arenaId)$('waitS').innerHTML=t;
+  if(on)$('waitS').innerHTML=t;
   const b=$('waitPause');
+  b.hidden=!on||(!live&&!arenaPaused);
   b.textContent=arenaPaused?'Nächste Partie':'Pausieren';
   b.classList.toggle('pri',arenaPaused);   // "Nächste Partie" is the green action
 }
@@ -841,27 +886,29 @@ async function togglePause(){
 $('waitPause').onclick=togglePause;
 async function leaveArena(){
   // in a running arena Lichess keeps him as paused (points stay); before the start he is removed
-  const id=arenaId;if(id)regSet(id,arenaStarted?{withdraw:true}:null);setArena(null);clearInterval(arenaPoll);hideWaitStand();show('home');loadArenas();
+  const id=arenaId;if(id)regSet(id,arenaLive()?{withdraw:true}:null);setArena(null);clearInterval(arenaPoll);hideWaitStand();show('home');loadArenas();
   if(id){try{await withdrawCall(id)}catch(e){}}
 }
-// Not left active while the app is not open: closing it, switching apps or the screen going
-// off pauses him (keepalive lets the request finish while the page goes away).
+// Not left active in a running arena while the app is not open: closing it, switching apps or the
+// screen going off pauses him (keepalive lets the request finish while the page goes away).
 function pauseNow(keepalive){
   arenaPaused=true;store.set('arena',{id:arenaId,name:arenaName,paused:true});regSet(arenaId,{withdraw:true});
   renderArenaState();keepAwake();
   return withdrawCall(arenaId,keepalive).catch(()=>{});
 }
-function pauseOnHide(){if(arenaId&&!arenaPaused&&token)pauseNow(true)}
+function pauseOnHide(){if(arenaId&&!arenaPaused&&arenaLive()&&token)pauseNow(true)}
 // after every arena game: paused right away, so no new opponent comes while he looks at the game
 function arenaAutoPause(id){
+  arenaStarted=true;arenaStartsAt=0;   // a game was played: the arena is running
   if(arenaId!==id){setArena(id,(REG[id]&&REG[id].name)||'Arena',true);pollArena()}
   pauseNow(false).then(()=>syncArena());   // always sent, even if the app already thought he was paused
 }
 // "Startseite": never during a running game; an active arena player is paused first
+// (before the start he stays registered)
 function goHome(){
   if(G&&!G.ended)return;
   if(seekCtl){seekCtl.abort();seekCtl=null}
-  if(arenaId&&!arenaPaused)pauseNow(false);
+  if(arenaId&&!arenaPaused&&arenaLive())pauseNow(false);
   clearInterval(AD.timer);clearInterval(planT);
   if(G)G=null;
   modal('coinM',false);hideWaitStand();show('home');loadArenas();keepAwake();
@@ -881,17 +928,23 @@ async function syncArena(){
       setArena(null);clearInterval(arenaPoll);finLive(id,nm);
       return;
     }
-    arenaStarted=!!t.isStarted;
+    arenaTimes(t);
     if(t.fullName&&(!arenaName||arenaName==='Arena')){arenaName=t.fullName;store.set('arena',{id,name:arenaName,paused:arenaPaused});if(onScreen('wait'))$('waitT').textContent=arenaName}
     regSet(id,t.me?{withdraw:!!t.me.withdraw}:null);
-    if(!t.me){setArena(null);if(onScreen('wait')){hideWaitStand();show('home');loadArenas()}return}
+    if(!t.me){   // removed elsewhere (e.g. on lichess.org): say so instead of dropping it silently
+      if(Date.now()-arenaSetAt<20000)return;   // just joined: Lichess may not list him yet
+      const nm=t.fullName||arenaName||'Arena';
+      setArena(null);if(onScreen('wait')&&arenaWaitOn){hideWaitStand();show('home');loadArenas()}
+      toast('Nicht mehr angemeldet: '+nm);return;
+    }
     if(!!t.me.withdraw!==arenaPaused){arenaPaused=!!t.me.withdraw;store.set('arena',{id,name:arenaName,paused:arenaPaused})}
     renderArenaState();keepAwake();
   }catch(e){}
 }
-function pollArena(){
+function pollArena(now){
   clearInterval(arenaPoll);
   arenaPoll=setInterval(()=>{if(arenaId&&document.visibilityState==='visible')syncArena()},20000);
+  if(now)syncArena();   // started or not, paused or not: straight from Lichess
 }
 $('openStand').onclick=()=>{if(arenaId)showArenaWait()};
 
@@ -1078,8 +1131,9 @@ $('arJoin').onclick=async()=>{
   if(AD.finished){clearInterval(AD.timer);openFinal(id);return}
   $('arJoin').disabled=true;
   if(arenaId===id){showArenaWait(name);return}   // keeps his paused/active state
-  if(AD.joined){setArena(id,name,false);showArenaWait(name);pollArena();return}
-  if(!await joinArena(id,name,'arMsg'))$('arJoin').disabled=false;
+  const st={started:!!AD.end||(!AD.start&&!AD.finished),startsAt:AD.start};
+  if(AD.joined){pauseOther(id);arenaStarted=st.started;arenaStartsAt=st.startsAt;setArena(id,name,false);showArenaWait(name);pollArena(true);return}
+  if(!await joinArena(id,name,'arMsg',st))$('arJoin').disabled=false;
 };
 
 /* ---------- chess helpers (no engine) ---------- */
@@ -1119,7 +1173,7 @@ function openGame(id,polled){
   if(seekCtl){seekCtl.abort();seekCtl=null}
   const slipped=(G&&G.ended)||(arenaId&&arenaPaused);   // never aborted automatically (Lichess penalties)
   appGameAdd(id);   // played through the app (for coins and the "ohne Bedenkzeit" marker)
-  G={id,color:'white',fen:START,whiteFirst:true,basePly:0,initFen:START,initWhite:true,initPly:0,moves:[],lastMove:null,
+  G={id,color:'white',fen:START,whiteFirst:true,basePly:0,initFen:START,initWhite:true,initPly:0,initCr:'KQkq',initEp:null,moves:[],lastMove:null,lost:null,
     wtime:0,btime:0,stamp:Date.now(),status:'started',sel:null,pending:null,sending:false,lockUntil:0,lockedPly:-1,
     white:null,black:null,ended:false,gone:null,inited:false,streamOk:false,streamStale:false,streamAt:0,oppUnknown:false,endCheckAt:0};
   modal('drawM',false);modal('resignM',false);modal('promoM',false);modal('pinM',false);modal('coinM',false);msg('gmsg','');
@@ -1153,7 +1207,10 @@ function onGameLine(id,l){
     G.white=l.white||{};G.black=l.black||{};
     G.color=(G.black.id===me)?'black':'white';
     G.tour=l.tournamentId||null;G.rated=l.rated;
-    if(l.initialFen&&l.initialFen!=='startpos'){const f=l.initialFen.split(' ');G.initFen=f[0];G.initWhite=f[1]!=='b';G.initPly=fenPly(f)}
+    if(l.initialFen&&l.initialFen!=='startpos'){
+      const f=l.initialFen.split(' ');G.initFen=f[0];G.initWhite=f[1]!=='b';G.initPly=fenPly(f);
+      G.initCr=f[2]&&f[2]!=='-'?f[2]:'';G.initEp=f[3]&&f[3]!=='-'?f[3]:null;
+    }
     G.streamOk=true;
     onState(l.state);
   }else if(l.type==='gameState')onState(l);
@@ -1208,6 +1265,7 @@ function endGame(status,winner){G.status=status;G.winner=winner;afterUpdate(stat
 function afterUpdate(status,winner){
   G.status=status;G.winner=winner;
   msg('gmsg','');
+  lostCheck();
   if(G.pending&&!myTurn()){G.pending=null;G.sending=false}
   const ply=curPly();
   if(status==='started'&&myTurn()&&ply!==G.lockedPly){
@@ -1238,7 +1296,8 @@ function pollEvery(){
   if(G&&!G.ended)return NET.mode==='poll'||!G.streamOk||G.streamStale?1500:5000;
   if(G&&G.ended&&G.tour&&Date.now()-(G.endedAt||0)<30000)return 2500;
   const pausedHere=arenaId&&arenaPaused;   // paused in an arena: no new games are coming
-  if(seekCtl||(arenaId&&!arenaPaused)||(onScreen('wait')&&!pausedHere)||(G&&G.ended&&!pausedHere))return 2500;    // waiting for a game
+  const early=arenaId&&!arenaLive()&&arenaStartsAt-Date.now()>90000;   // registered, but the start is still far off
+  if(seekCtl||(!early&&((arenaId&&!arenaPaused)||(onScreen('wait')&&!pausedHere)))||(G&&G.ended&&!pausedHere))return 2500;    // waiting for a game
   return NET.mode==='poll'||!evHealthy()?10000:0;
 }
 const pollActive=()=>pollEvery()>0;
@@ -1352,7 +1411,7 @@ function render(){
     bar.dataset.res='';
     $('resignBtn').style.display='';
     if(G.pending)bar.innerHTML=G.sending==='quick'?'<span class="mute">Zug wird gesendet …</span>'
-      :`<button id="undoBtn">Zurück</button><button class="pri" id="sendBtn"${G.sending?' disabled':''}>Zug senden</button>`;
+      :`<button id="undoBtn"${G.sending?' disabled':''}>Zurück</button><button class="pri" id="sendBtn"${G.sending?' disabled':''}>Zug senden</button>`;
     else if(G.gone&&!myTurn())bar.innerHTML=`<span class="mute" id="goneTxt"></span><button class="pri" id="claimBtn" style="display:none">Sieg beanspruchen</button>`;
     else bar.innerHTML=`<span class="mute">${myTurn()?'Du bist dran.':'Gegner denkt …'}</span>`;
   }
@@ -1392,9 +1451,34 @@ $('board').addEventListener('click',e=>{
   if(own){G.sel=G.sel===n?null:n;render();return}
   if(!G.sel)return;
   const fp=pieceAt(b,G.sel),uci=G.sel+n;
+  if(!legalTap(uci)){G.sel=null;render();return}   // not a legal move: just deselect (as in the puzzles)
   if(fp.toLowerCase()==='p'&&(n[1]==='8'||n[1]==='1')){askPromo(uci);return}
   playMove(uci);
 });
+// The running game as a rules position (rules only, no engine). With the stream it is exact.
+// A board from polling has no history: castling counts as allowed while king and rook stand at
+// home, en passant comes from the last move. Where unsure, the move is let through (Lichess decides).
+function gamePos(){
+  const hist=G.fen===G.initFen&&G.basePly===G.initPly&&G.whiteFirst===G.initWhite;
+  const b=fenBoard(G.fen);let cr=G.initCr,ep=G.initEp;
+  if(!hist){
+    const home=(k,r,y,x)=>b[y][4]===k&&b[y][x]===r;
+    cr=(home('K','R',0,7)?'K':'')+(home('K','R',0,0)?'Q':'')+(home('k','r',7,7)?'k':'')+(home('k','r',7,0)?'q':'');
+    ep=null;const m=G.lastMove;
+    if(m&&m.length>=4&&!G.moves.length){const p=pieceAt(b,m.slice(2,4));if(p&&p.toLowerCase()==='p'&&Math.abs(+m[3]-+m[1])===2)ep=m[2]+(+m[1]+ +m[3])/2}
+  }
+  let pos={b,w:G.whiteFirst,cr,ep};
+  for(const m of G.moves)pos=play(pos,m);
+  return {pos,sure:hist||!!G.lastMove};
+}
+function legalTap(uci){
+  try{
+    const {pos,sure}=gamePos(),L=legal(pos);
+    if(!L.length||L.some(m=>m.slice(0,4)===uci))return true;   // no legal move at all: out of step, let Lichess decide
+    if(!sure){const p=pieceAt(pos.b,uci.slice(0,2));if(p&&p.toLowerCase()==='p'&&uci[0]!==uci[2]&&!pieceAt(pos.b,uci.slice(2,4)))return true}   // en passant unknown
+    return false;
+  }catch(e){return true}
+}
 // his clock right now; below cfg.quick seconds the move goes out without "Zug senden"
 function myClockMs(){
   if(!G||!G.inited)return Infinity;
@@ -1408,11 +1492,35 @@ function playMove(uci){
   if(cfg.quick>0&&myClockMs()<cfg.quick*1000){sendPending(true);return}
   render();
 }
-async function sendPending(quick){
-  const g=G;if(!g||!g.pending||g.sending)return;
-  g.sending=quick?'quick':true;render();
-  try{await api(`/api/board/game/${g.id}/move/${g.pending}`,{method:'POST'});P.last=0;sentAdd(g.id)}   // poll right away; counts as played in the app
-  catch(err){if(G!==g)return;g.pending=null;g.sending=false;msg('gmsg',err.status===429?'Kurze Pause …':'Dieser Zug ist nicht erlaubt.');render()}
+// A move whose answer got lost (Wi-Fi gone, or no answer within 10 s) may still have reached
+// Lichess. It is kept; after a fresh look at the game it is sent once more, unless it showed up.
+async function sendPending(quick,again){
+  const g=G;if(!g||!g.pending||(g.sending&&!again))return;
+  const uci=g.pending,ply=curPly();
+  g.sending=quick?'quick':true;g.lost=null;render();
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),10000);
+  try{
+    await api(`/api/board/game/${g.id}/move/${uci}`,{method:'POST',signal:ctl.signal});
+    P.last=0;g.lost=null;sentAdd(g.id);   // poll right away; counts as played in the app
+    if(again&&G===g)msg('gmsg','');
+  }catch(err){
+    if(G!==g)return;
+    if(!err.status)g.lost={ply,uci};   // no answer: it may have arrived anyway (see lostCheck)
+    if(g.pending!==uci||curPly()!==ply){lostCheck();return}   // meanwhile the move showed up
+    if(err.status){g.pending=null;g.sending=false;msg('gmsg',err.status===429?'Kurze Pause …':'Dieser Zug ist nicht erlaubt.');render();return}
+    if(again){g.sending=false;msg('gmsg','Keine Verbindung. Tippe nochmal auf „Zug senden“.');render();return}
+    msg('gmsg','Keine Verbindung – ich sende den Zug nochmal …');
+    await freshPoll(4000);
+    if(G===g&&g.pending===uci&&curPly()===ply&&!g.ended)sendPending(quick,true);
+  }finally{clearTimeout(to)}
+}
+// a move whose answer got lost counts as sent from the app once the game is past it
+// (checked against the move list when the stream gave one; a polled board has none)
+function lostCheck(){
+  const l=G.lost;if(!l||curPly()<=l.ply)return;
+  const i=l.ply-G.basePly;
+  if(i<0||G.moves[i]===l.uci)sentAdd(G.id);
+  G.lost=null;
 }
 function askPromo(uci){
   const white=G.color==='white';
@@ -1422,7 +1530,7 @@ function askPromo(uci){
 }
 $('bar').addEventListener('click',async e=>{
   const id=e.target.id;
-  if(id==='undoBtn'){G.pending=null;G.sel=null;render()}
+  if(id==='undoBtn'&&G&&!G.sending){G.pending=null;G.sel=null;render()}
   else if(id==='sendBtn'&&G.pending&&!G.sending)sendPending(false);else if(id==='claimBtn'&&G){
     try{await api(`/api/board/game/${G.id}/claim-victory`,{method:'POST'})}catch(err){msg('gmsg',err.message)}
   }else if(id==='afterBtn'){
@@ -2461,7 +2569,8 @@ async function regCheck(ids){
         const t=await (await api('/api/tournament/'+id)).json();
         const me=t.me?{withdraw:!!t.me.withdraw}:null;
         if(JSON.stringify((r&&r.me)||null)!==JSON.stringify(me))changed=true;
-        REG[id]={at:Date.now(),me,name:t.fullName,started:!!t.isStarted,finished:!!t.isFinished};
+        REG[id]={at:Date.now(),me,name:t.fullName,started:!!t.isStarted,finished:!!t.isFinished,
+          startsAt:t.isStarted?0:t.secondsToStart>0?Date.now()+t.secondsToStart*1000:(Date.parse(t.startsAt)||+t.startsAt||0)};
       }catch(e){if(e.status===429)break}
     }
   }finally{regBusy=false}
@@ -2469,16 +2578,16 @@ async function regCheck(ids){
   // app can pause him and shows the pairing state; paused registrations are only highlighted
   if(!arenaId){
     const ids2=Object.keys(REG).filter(id=>REG[id].me&&!REG[id].me.withdraw&&!REG[id].finished).sort((a,b)=>(REG[b].started?1:0)-(REG[a].started?1:0));
-    if(ids2.length){const id=ids2[0];arenaStarted=REG[id].started;setArena(id,REG[id].name,false);pollArena();changed=true}
+    if(ids2.length){const id=ids2[0];arenaStarted=REG[id].started;arenaStartsAt=REG[id].startsAt||0;setArena(id,REG[id].name,false);pollArena();changed=true}
   }
   if(changed){if(onScreen('home'))renderArenas();if(onScreen('plan'))renderPlan()}
 }
 function openRegArena(id){
   const t=arenaAll.find(x=>x.id===id)||planData.find(x=>x.id===id)||{},name=t.fullName||(REG[id]&&REG[id].name)||'Arena';
   if(arenaId!==id){
-    // only one arena at a time: pause the one he is active in before switching
-    if(arenaId&&!arenaPaused){const old=arenaId;regSet(old,{withdraw:true});withdrawCall(old).catch(()=>{})}
-    const r=regOf(id);setArena(id,name,r&&r.paused);pollArena();
+    pauseOther(id);
+    const R=REG[id]||{};arenaStarted=!!(t.live||R.started);arenaStartsAt=arenaStarted?0:(t.startsAt||R.startsAt||0);
+    const r=regOf(id);setArena(id,name,r&&r.paused);pollArena(true);
   }
   clearInterval(planT);showArenaWait(name);
 }
