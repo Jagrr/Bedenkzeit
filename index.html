@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bedenkzeit</title>
+<style>
+:root{--bg:#1f1e1c;--panel:#2b2927;--ink:#f2f2f2;--mute:#a8a29a;--line:#4a4743;--acc:#5f9a2a;--warn:#c4553a;--light:#f0d9b5;--dark:#b58863}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.4 system-ui,-apple-system,Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+.screen{display:none;max-width:600px;margin:0 auto;padding:16px}
+.screen.on{display:block}
+h1{font-size:28px;margin:4px 0 16px}
+h2{font-size:18px;margin:0;color:var(--mute);font-weight:600}
+a{color:#8fc1ff}
+button{font:inherit;min-height:48px;padding:10px 18px;border:0;border-radius:10px;background:#3d3a37;color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);color:#fff;font-weight:700}
+button.warn{background:var(--warn);color:#fff}
+button:disabled{opacity:.5}
+input{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#161514;color:var(--ink)}
+label{display:block;margin:14px 0 4px;color:var(--mute);font-size:15px}
+.card{background:var(--panel);border-radius:12px;padding:16px;margin:12px 0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row>button{flex:1}
+.mute{color:var(--mute);font-size:15px}
+.msg{min-height:22px;color:#e8b26b;margin:8px 0;font-size:16px}
+#reload,#planBack{flex:none}
+.arena{display:flex;justify-content:space-between;gap:12px;align-items:center}
+ol{padding-left:22px}li{margin:6px 0}
+
+/* ---- game screen: board as large as possible, never scrolls ---- */
+#game{--bs:min(100vw,calc(100vh - 208px));max-width:none;padding:0;height:100vh;overflow:hidden}
+@supports(height:100dvh){#game{--bs:min(100vw,calc(100dvh - 208px));height:100dvh}}
+#game.on{display:grid;grid-template-columns:var(--bs);grid-template-rows:auto var(--bs) auto auto auto;
+  grid-template-areas:"opp" "board" "me" "bar" "foot";justify-content:center;align-content:center}
+@media (min-aspect-ratio:5/4){
+  #game{--bs:min(100vh,calc(100vw - 300px))}
+  @supports(height:100dvh){#game{--bs:min(100dvh,calc(100vw - 300px))}}
+  #game.on{grid-template-columns:var(--bs) minmax(260px,400px);grid-template-rows:auto 1fr auto auto auto;
+    grid-template-areas:"board opp" "board ." "board bar" "board foot" "board me";column-gap:8px}
+}
+#oppRow{grid-area:opp}#myRow{grid-area:me}
+.pl{display:flex;justify-content:space-between;align-items:center;gap:10px;height:44px;padding:0 10px}
+.pl span{font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clk{font:700 22px/1 ui-monospace,Menlo,Consolas,monospace;background:#161514;padding:6px 10px;border-radius:6px;min-width:92px;text-align:center;flex:none}
+.clk.run{background:var(--ink);color:#111}
+.clk.low{background:var(--warn);color:#fff}
+#bwrap{grid-area:board;position:relative;width:var(--bs);height:var(--bs)}
+#board{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);width:100%;height:100%;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.sq{position:relative;display:flex;align-items:center;justify-content:center}
+.l{background:var(--light)}.d{background:var(--dark)}
+.sq.last{box-shadow:inset 0 0 0 999px rgba(155,199,0,.41)}
+.sq.sel{box-shadow:inset 0 0 0 999px rgba(20,85,30,.5)}
+.pc{display:block;width:88%;height:88%;background-position:center;background-size:contain;background-repeat:no-repeat;pointer-events:none}
+.coord{position:absolute;font-size:11px;font-weight:600;left:3px;top:1px;pointer-events:none}
+.l .coord{color:var(--dark)}.d .coord{color:var(--light)}
+#lock{position:absolute;inset:0;background:rgba(20,30,50,.08);display:none}
+#lock.on{display:block}
+#bar{grid-area:bar;min-height:60px;display:flex;gap:10px;align-items:center;justify-content:center;padding:6px 10px;text-align:center}
+#bar button{flex:1}
+.gfoot{grid-area:foot;display:flex;align-items:center;gap:10px;min-height:56px;padding:0 10px 6px}
+.gfoot .msg{flex:1;margin:0;font-size:15px}
+.gfoot{flex-wrap:wrap}
+/* rating change on the result screen */
+#rate{flex:1 1 100%;display:grid;grid-template-columns:1fr auto auto auto;gap:4px 14px;align-items:baseline;padding:4px 0;font-size:17px}
+#rate:empty{display:none}
+#rate .rl{display:contents}
+#rate .rl.me{font-size:21px;font-weight:700}
+#rate .who{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#rate .num{text-align:right;font-variant-numeric:tabular-nums}
+#rate .pos{color:#7fc04a}#rate .neg{color:#e0745a}#rate .zero{color:var(--mute)}
+#rate .note{grid-column:1/-1;color:var(--mute)}
+.gfoot .msg:empty{display:none}
+#resignBtn{margin-left:auto}
+#resignBtn{flex:none;font-size:16px;padding:8px 16px;background:transparent;border:1px solid var(--line);color:var(--mute)}
+
+/* ---- arena standings ---- */
+#gstand{position:absolute;inset:0;z-index:2;display:none;overflow:auto;padding:12px;background:var(--panel)}
+#gstand.on{display:block}
+.smine{font-size:22px;font-weight:700;margin:0 0 2px}
+.sinfo{color:var(--mute);font-size:16px;margin-bottom:10px}
+.st{width:100%;border-collapse:collapse;font-size:17px;table-layout:fixed}
+.st td{padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st .r{width:48px;text-align:right;color:var(--mute)}
+.st .rt{width:58px;text-align:right;color:var(--mute);font-size:15px}
+.st .s{width:76px;text-align:right;font-weight:700}
+.st tr.me td{background:rgba(95,154,42,.28);color:var(--ink)}
+.st tr.gap td{text-align:center;color:var(--mute);border:0;padding:2px}
+
+/* ---- schedule ---- */
+.tog{display:flex;align-items:center;gap:12px;min-height:48px;margin:4px 0;color:var(--ink);font-size:17px}
+.tog input{width:26px;height:26px;min-height:0;margin:0;accent-color:var(--acc)}
+.ph{margin:18px 0 6px;color:var(--mute);font-size:15px;font-weight:600}
+.pit{display:flex;gap:12px;align-items:center;min-height:64px;margin:6px 0;padding:10px 12px;border-radius:10px;background:var(--panel);border-left:5px solid transparent;cursor:pointer}
+.pit .tm{flex:none;width:62px;font:700 19px/1 ui-monospace,Menlo,Consolas,monospace}
+.pit .bd{flex:1}
+.pit .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pit .sub{color:var(--mute);font-size:15px}
+.pit .chip{flex:none;font-size:14px;padding:4px 8px;border-radius:6px;background:#3d3a37}
+.pit .chip.live{background:var(--acc);color:#fff}
+.pit.ten{border-left-color:var(--acc)}
+.pit.ten .tc{color:#9fd36a;font-weight:700}
+.pit.off{opacity:.45}
+.arena{cursor:pointer}
+.cond{margin:0 0 10px;padding:0;list-style:none;font-size:16px}
+/* ---- arena detail ---- */
+#arena{padding-bottom:150px}
+#arHead{font-size:17px;line-height:1.6}
+#arHead b{color:var(--ink)}
+.abar{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--bg);border-top:1px solid var(--line);padding:8px 16px calc(12px + env(safe-area-inset-bottom,0px))}
+.abin{max-width:568px;margin:0 auto}
+.abar .msg{margin:0 0 6px;min-height:0}
+#arJoin{flex:2;min-height:56px;font-size:20px}
+.anote{flex:2;color:var(--mute);font-size:16px}
+/* long player lists: off-screen pages (10 rows each) skip layout and paint */
+.plist .pg{content-visibility:auto;contain-intrinsic-size:auto 430px}
+.prow{display:grid;grid-template-columns:48px 1fr 58px 76px;gap:0 8px;align-items:center;min-height:42px;padding:0 6px;border-bottom:1px solid var(--line);font-size:17px}
+.prow>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prow .r{text-align:right;color:var(--mute)}
+.prow .rt{text-align:right;color:var(--mute);font-size:15px}
+.prow .s{text-align:right;font-weight:700}
+.prow.me{background:rgba(95,154,42,.28)}
+
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
+.modal.on{display:flex}
+.modal .card{width:100%;max-width:420px}
+.promo{display:flex;gap:8px}
+.promo button{flex:1;height:76px;padding:6px;background:var(--light);display:flex;align-items:center;justify-content:center}
+.promo .pc{width:60px;height:60px}
+/* cburnett pieces by Colin M.L. Burnett (GPLv2+), from lichess-org/lila */
+.pc.wk{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgdmlld0JveD0iMCAwIDQ1IDQ1Ij48ZyBmaWxsPSJub25lIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIHN0cm9rZT0iIzAwMCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNSI+PHBhdGggc3Ryb2tlLWxpbmVqb2luPSJtaXRlciIgZD0iTTIyLjUgMTEuNjNWNk0yMCA4aDUiLz48cGF0aCBmaWxsPSIjZmZmIiBzdHJva2UtbGluZWNhcD0iYnV0dCIgc3Ryb2tlLWxpbmVqb2luPSJtaXRlciIgZD0iTTIyLjUgMjVzNC41LTcuNSAzLTEwLjVjMCAwLTEtMi41LTMtMi41cy0zIDIuNS0zIDIuNWMtMS41IDMgMyAxMC41IDMgMTAuNSIvPjxwYXRoIGZpbGw9IiNmZmYiIGQ9Ik0xMS41IDM3YzUuNSAzLjUgMTUuNSAzLjUgMjEgMHYtN3M5LTQuNSA2LTEwLjVjLTQtNi41LTEzLjUtMy41LTE2IDRWMjd2LTMuNWMtMy41LTcuNS0xMy0xMC41LTE2LTQtMyA2IDUgMTAgNSAxMHoiLz48cGF0aCBkPSJNMTEuNSAzMGM1LjUtMyAxNS41LTMgMjEgMG0tMjEgMy41YzUuNS0zIDE1LjUtMyAyMSAwbS0yMSAzLjVjNS41LTMgMTUuNS0zIDIxIDAiLz48L2c+PC9zdmc+)}
+.pc.wq{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjQ1IiB2aWV3Qm94PSIwIDAgNDUgNDUiPjxnIGZpbGw9IiNmZmYiIGZpbGwtcnVsZT0iZXZlbm9kZCIgc3Ryb2tlPSIjMDAwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS41Ij48cGF0aCBkPSJNOCAxMmEyIDIgMCAxIDEtNCAwIDIgMiAwIDEgMSA0IDBtMTYuNS00LjVhMiAyIDAgMSAxLTQgMCAyIDIgMCAxIDEgNCAwTTQxIDEyYTIgMiAwIDEgMS00IDAgMiAyIDAgMSAxIDQgME0xNiA4LjVhMiAyIDAgMSAxLTQgMCAyIDIgMCAxIDEgNCAwTTMzIDlhMiAyIDAgMSAxLTQgMCAyIDIgMCAxIDEgNCAwIi8+PHBhdGggc3Ryb2tlLWxpbmVjYXA9ImJ1dHQiIGQ9Ik05IDI2YzguNS0xLjUgMjEtMS41IDI3IDBsMi0xMi03IDExVjExbC01LjUgMTMuNS0zLTE1LTMgMTUtNS41LTE0VjI1TDcgMTR6Ii8+PHBhdGggc3Ryb2tlLWxpbmVjYXA9ImJ1dHQiIGQ9Ik05IDI2YzAgMiAxLjUgMiAyLjUgNCAxIDEuNSAxIDEgLjUgMy41LTEuNSAxLTEuNSAyLjUtMS41IDIuNS0xLjUgMS41LjUgMi41LjUgMi41IDYuNSAxIDE2LjUgMSAyMyAwIDAgMCAxLjUtMSAwLTIuNSAwIDAgLjUtMS41LTEtMi41LS41LTIuNS0uNS0yIC41LTMuNSAxLTIgMi41LTIgMi41LTQtOC41LTEuNS0xOC41LTEuNS0yNyAweiIvPjxwYXRoIGZpbGw9Im5vbmUiIGQ9Ik0xMS41IDMwYzMuNS0xIDE4LjUtMSAyMiAwTTEyIDMzLjVjNi0xIDE1LTEgMjEgMCIvPjwvZz48L3N2Zz4=)}
+.pc.wr{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjQ1IiB2aWV3Qm94PSIwIDAgNDUgNDUiPjxnIGZpbGw9IiNmZmYiIGZpbGwtcnVsZT0iZXZlbm9kZCIgc3Ryb2tlPSIjMDAwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS41Ij48cGF0aCBzdHJva2UtbGluZWNhcD0iYnV0dCIgZD0iTTkgMzloMjd2LTNIOXptMy0zdi00aDIxdjR6bS0xLTIyVjloNHYyaDVWOWg1djJoNVY5aDR2NSIvPjxwYXRoIGQ9Im0zNCAxNC0zIDNIMTRsLTMtMyIvPjxwYXRoIHN0cm9rZS1saW5lY2FwPSJidXR0IiBzdHJva2UtbGluZWpvaW49Im1pdGVyIiBkPSJNMzEgMTd2MTIuNUgxNFYxNyIvPjxwYXRoIGQ9Im0zMSAyOS41IDEuNSAyLjVoLTIwbDEuNS0yLjUiLz48cGF0aCBmaWxsPSJub25lIiBzdHJva2UtbGluZWpvaW49Im1pdGVyIiBkPSJNMTEgMTRoMjMiLz48L2c+PC9zdmc+)}
+.pc.wb{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjQ1IiB2aWV3Qm94PSIwIDAgNDUgNDUiPjxnIGZpbGw9Im5vbmUiIGZpbGwtcnVsZT0iZXZlbm9kZCIgc3Ryb2tlPSIjMDAwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS41Ij48ZyBmaWxsPSIjZmZmIiBzdHJva2UtbGluZWNhcD0iYnV0dCI+PHBhdGggZD0iTTkgMzZjMy4zOS0uOTcgMTAuMTEuNDMgMTMuNS0yIDMuMzkgMi40MyAxMC4xMSAxLjAzIDEzLjUgMiAwIDAgMS42NS41NCAzIDItLjY4Ljk3LTEuNjUuOTktMyAuNS0zLjM5LS45Ny0xMC4xMS40Ni0xMy41LTEtMy4zOSAxLjQ2LTEwLjExLjAzLTEzLjUgMS0xLjM1LjQ5LTIuMzIuNDctMy0uNSAxLjM1LTEuOTQgMy0yIDMtMnoiLz48cGF0aCBkPSJNMTUgMzJjMi41IDIuNSAxMi41IDIuNSAxNSAwIC41LTEuNSAwLTIgMC0yIDAtMi41LTIuNS00LTIuNS00IDUuNS0xLjUgNi0xMS41LTUtMTUuNS0xMSA0LTEwLjUgMTQtNSAxNS41IDAgMC0yLjUgMS41LTIuNSA0IDAgMC0uNS41IDAgMnoiLz48cGF0aCBkPSJNMjUgOGEyLjUgMi41IDAgMSAxLTUgMCAyLjUgMi41IDAgMSAxIDUgMHoiLz48L2c+PHBhdGggc3Ryb2tlLWxpbmVqb2luPSJtaXRlciIgZD0iTTE3LjUgMjZoMTBNMTUgMzBoMTVtLTcuNS0xNC41djVNMjAgMThoNSIvPjwvZz48L3N2Zz4=)}
+.pc.wn{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjQ1IiB2aWV3Qm94PSIwIDAgNDUgNDUiPjxnIGZpbGw9Im5vbmUiIGZpbGwtcnVsZT0iZXZlbm9kZCIgc3Ryb2tlPSIjMDAwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS41Ij48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMjIgMTBjMTAuNSAxIDE2LjUgOCAxNiAyOUgxNWMwLTkgMTAtNi41IDgtMjEiLz48cGF0aCBmaWxsPSIjZmZmIiBkPSJNMjQgMThjLjM4IDIuOTEtNS41NSA3LjM3LTggOS0zIDItMi44MiA0LjM0LTUgNC0xLjA0Mi0uOTQgMS40MS0zLjA0IDAtMy0xIDAgLjE5IDEuMjMtMSAyLTEgMC00LjAwMyAxLTQtNCAwLTIgNi0xMiA2LTEyczEuODktMS45IDItMy41Yy0uNzMtLjk5NC0uNS0yLS41LTMgMS0xIDMgMi41IDMgMi41aDJzLjc4LTEuOTkyIDIuNS0zYzEgMCAxIDMgMSAzIi8+PHBhdGggZmlsbD0iIzAwMCIgZD0iTTkuNSAyNS41YS41LjUgMCAxIDEtMSAwIC41LjUgMCAxIDEgMSAwbTUuNDMzLTkuNzVhLjUgMS41IDMwIDEgMS0uODY2LS41LjUgMS41IDMwIDEgMSAuODY2LjUiLz48L2c+PC9zdmc+)}
+.pc.wp{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjQ1IiB2aWV3Qm94PSIwIDAgNDUgNDUiPjxwYXRoIGZpbGw9IiNmZmYiIHN0cm9rZT0iIzAwMCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNSIgZD0iTTIyLjUgOWMtMi4yMSAwLTQgMS43OS00IDQgMCAuODkuMjkgMS43MS43OCAyLjM4QzE3LjMzIDE2LjUgMTYgMTguNTkgMTYgMjFjMCAyLjAzLjk0IDMuODQgMi40MSA1LjAzLTMgMS4wNi03LjQxIDUuNTUtNy40MSAxMy40N2gyM2MwLTcuOTItNC40MS0xMi40MS03LjQxLTEzLjQ3IDEuNDctMS4xOSAyLjQxLTMgMi40MS01LjAzIDAtMi40MS0xLjMzLTQuNS0zLjI4LTUuNjIuNDktLjY3Ljc4LTEuNDkuNzgtMi4zOCAwLTIuMjEtMS43OS00LTQtNHoiLz48L3N2Zz4=)}
+.pc.bk{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgdmlld0JveD0iMCAwIDQ1IDQ1Ij48ZyBmaWxsPSJub25lIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIHN0cm9rZT0iIzAwMCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNSI+PHBhdGggc3Ryb2tlLWxpbmVqb2luPSJtaXRlciIgZD0iTTIyLjUgMTEuNlY2Ii8+PHBhdGggZmlsbD0iIzAwMCIgc3Ryb2tlLWxpbmVjYXA9ImJ1dHQiIHN0cm9rZS1saW5lam9pbj0ibWl0ZXIiIGQ9Ik0yMi41IDI1czQuNS03LjUgMy0xMC41YzAgMC0xLTIuNS0zLTIuNXMtMyAyLjUtMyAyLjVjLTEuNSAzIDMgMTAuNSAzIDEwLjUiLz48cGF0aCBmaWxsPSIjMDAwIiBkPSJNMTEuNSAzN2EyMi4zIDIyLjMgMCAwIDAgMjEgMHYtN3M5LTQuNSA2LTEwLjVjLTQtNi41LTEzLjUtMy41LTE2IDRWMjd2LTMuNWMtMy41LTcuNS0xMy0xMC41LTE2LTQtMyA2IDUgMTAgNSAxMHoiLz48cGF0aCBzdHJva2UtbGluZWpvaW49Im1pdGVyIiBkPSJNMjAgOGg1Ii8+PHBhdGggc3Ryb2tlPSIjZWNlY2VjIiBkPSJNMzIgMjkuNXM4LjUtNCA2LTkuN0MzNC4xIDE0IDI1IDE4IDIyLjUgMjQuNnYyLjEtMi4xQzIwIDE4IDkuOSAxNCA3IDE5LjljLTIuNSA1LjYgNC44IDkgNC44IDkiLz48cGF0aCBzdHJva2U9IiNlY2VjZWMiIGQ9Ik0xMS41IDMwYzUuNS0zIDE1LjUtMyAyMSAwbS0yMSAzLjVjNS41LTMgMTUuNS0zIDIxIDBtLTIxIDMuNWM1LjUtMyAxNS41LTMgMjEgMCIvPjwvZz48L3N2Zz4=)}
+.pc.bq{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjQ1IiB2aWV3Qm94PSIwIDAgNDUgNDUiPjxnIGZpbGwtcnVsZT0iZXZlbm9kZCIgc3Ryb2tlPSIjMDAwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS41Ij48ZyBzdHJva2U9Im5vbmUiPjxjaXJjbGUgY3g9IjYiIGN5PSIxMiIgcj0iMi43NSIvPjxjaXJjbGUgY3g9IjE0IiBjeT0iOSIgcj0iMi43NSIvPjxjaXJjbGUgY3g9IjIyLjUiIGN5PSI4IiByPSIyLjc1Ii8+PGNpcmNsZSBjeD0iMzEiIGN5PSI5IiByPSIyLjc1Ii8+PGNpcmNsZSBjeD0iMzkiIGN5PSIxMiIgcj0iMi43NSIvPjwvZz48cGF0aCBzdHJva2UtbGluZWNhcD0iYnV0dCIgZD0iTTkgMjZjOC41LTEuNSAyMS0xLjUgMjcgMGwyLjUtMTIuNUwzMSAyNWwtLjMtMTQuMS01LjIgMTMuNi0zLTE0LjUtMyAxNC41LTUuMi0xMy42TDE0IDI1IDYuNSAxMy41eiIvPjxwYXRoIHN0cm9rZS1saW5lY2FwPSJidXR0IiBkPSJNOSAyNmMwIDIgMS41IDIgMi41IDQgMSAxLjUgMSAxIC41IDMuNS0xLjUgMS0xLjUgMi41LTEuNSAyLjUtMS41IDEuNS41IDIuNS41IDIuNSA2LjUgMSAxNi41IDEgMjMgMCAwIDAgMS41LTEgMC0yLjUgMCAwIC41LTEuNS0xLTIuNS0uNS0yLjUtLjUtMiAuNS0zLjUgMS0yIDIuNS0yIDIuNS00LTguNS0xLjUtMTguNS0xLjUtMjcgMHoiLz48cGF0aCBmaWxsPSJub25lIiBzdHJva2UtbGluZWNhcD0iYnV0dCIgZD0iTTExIDM4LjVhMzUgMzUgMSAwIDAgMjMgMCIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2VjZWNlYyIgZD0iTTExIDI5YTM1IDM1IDEgMCAxIDIzIDBtLTIxLjUgMi41aDIwbS0yMSAzYTM1IDM1IDEgMCAwIDIyIDBtLTIzIDNhMzUgMzUgMSAwIDAgMjQgMCIvPjwvZz48L3N2Zz4=)}
+.pc.br{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjQ1IiB2aWV3Qm94PSIwIDAgNDUgNDUiPjxnIGZpbGwtcnVsZT0iZXZlbm9kZCIgc3Ryb2tlPSIjMDAwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS41Ij48cGF0aCBzdHJva2UtbGluZWNhcD0iYnV0dCIgZD0iTTkgMzloMjd2LTNIOXptMy41LTcgMS41LTIuNWgxN2wxLjUgMi41em0tLjUgNHYtNGgyMXY0eiIvPjxwYXRoIHN0cm9rZS1saW5lY2FwPSJidXR0IiBzdHJva2UtbGluZWpvaW49Im1pdGVyIiBkPSJNMTQgMjkuNXYtMTNoMTd2MTN6Ii8+PHBhdGggc3Ryb2tlLWxpbmVjYXA9ImJ1dHQiIGQ9Ik0xNCAxNi41IDExIDE0aDIzbC0zIDIuNXpNMTEgMTRWOWg0djJoNVY5aDV2Mmg1VjloNHY1eiIvPjxwYXRoIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2VjZWNlYyIgc3Ryb2tlLWxpbmVqb2luPSJtaXRlciIgc3Ryb2tlLXdpZHRoPSIxIiBkPSJNMTIgMzUuNWgyMW0tMjAtNGgxOW0tMTgtMmgxN20tMTctMTNoMTdNMTEgMTRoMjMiLz48L2c+PC9zdmc+)}
+.pc.bb{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjQ1IiB2aWV3Qm94PSIwIDAgNDUgNDUiPjxnIGZpbGw9Im5vbmUiIGZpbGwtcnVsZT0iZXZlbm9kZCIgc3Ryb2tlPSIjMDAwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS41Ij48ZyBmaWxsPSIjMDAwIiBzdHJva2UtbGluZWNhcD0iYnV0dCI+PHBhdGggZD0iTTkgMzZjMy40LTEgMTAuMS40IDEzLjUtMiAzLjQgMi40IDEwLjEgMSAxMy41IDIgMCAwIDEuNi41IDMgMi0uNyAxLTEuNiAxLTMgLjUtMy40LTEtMTAuMS41LTEzLjUtMS0zLjQgMS41LTEwLjEgMC0xMy41IDEtMS40LjUtMi4zLjUtMy0uNSAxLjQtMiAzLTIgMy0yeiIvPjxwYXRoIGQ9Ik0xNSAzMmMyLjUgMi41IDEyLjUgMi41IDE1IDAgLjUtMS41IDAtMiAwLTIgMC0yLjUtMi41LTQtMi41LTQgNS41LTEuNSA2LTExLjUtNS0xNS41LTExIDQtMTAuNSAxNC01IDE1LjUgMCAwLTIuNSAxLjUtMi41IDQgMCAwLS41LjUgMCAyeiIvPjxwYXRoIGQ9Ik0yNSA4YTIuNSAyLjUgMCAxIDEtNSAwIDIuNSAyLjUgMCAxIDEgNSAweiIvPjwvZz48cGF0aCBzdHJva2U9IiNlY2VjZWMiIHN0cm9rZS1saW5lam9pbj0ibWl0ZXIiIGQ9Ik0xNy41IDI2aDEwTTE1IDMwaDE1bS03LjUtMTQuNXY1TTIwIDE4aDUiLz48L2c+PC9zdmc+)}
+.pc.bn{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjQ1IiB2aWV3Qm94PSIwIDAgNDUgNDUiPjxnIGZpbGw9Im5vbmUiIGZpbGwtcnVsZT0iZXZlbm9kZCIgc3Ryb2tlPSIjMDAwIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiIHN0cm9rZS13aWR0aD0iMS41Ij48cGF0aCBmaWxsPSIjMDAwIiBkPSJNMjIgMTBjMTAuNSAxIDE2LjUgOCAxNiAyOUgxNWMwLTkgMTAtNi41IDgtMjEiLz48cGF0aCBmaWxsPSIjMDAwIiBkPSJNMjQgMThjLjM4IDIuOTEtNS41NSA3LjM3LTggOS0zIDItMi44MiA0LjM0LTUgNC0xLjA0LS45NCAxLjQxLTMuMDQgMC0zLTEgMCAuMTkgMS4yMy0xIDItMSAwLTQgMS00LTQgMC0yIDYtMTIgNi0xMnMxLjg5LTEuOSAyLTMuNWMtLjczLTEtLjUtMi0uNS0zIDEtMSAzIDIuNSAzIDIuNWgycy43OC0yIDIuNS0zYzEgMCAxIDMgMSAzIi8+PHBhdGggZmlsbD0iI2VjZWNlYyIgc3Ryb2tlPSIjZWNlY2VjIiBkPSJNOS41IDI1LjVhLjUuNSAwIDEgMS0xIDAgLjUuNSAwIDEgMSAxIDBtNS40My05Ljc1YS41IDEuNSAzMCAxIDEtLjg2LS41LjUgMS41IDMwIDEgMSAuODYuNSIvPjxwYXRoIGZpbGw9IiNlY2VjZWMiIHN0cm9rZT0ibm9uZSIgZD0ibTI0LjU1IDEwLjQtLjQ1IDEuNDUuNS4xNWMzLjE1IDEgNS42NSAyLjQ5IDcuOSA2Ljc1UzM1Ljc1IDI5LjA2IDM1LjI1IDM5bC0uMDUuNWgyLjI1bC4wNS0uNWMuNS0xMC4wNi0uODgtMTYuODUtMy4yNS0yMS4zNHMtNS43OS02LjY0LTkuMTktNy4xNnoiLz48L2c+PC9zdmc+)}
+.pc.bp{background-image:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHN0eWxlPSJjb2xvci1zY2hlbWU6bGlnaHQgb25seSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjQ1IiB2aWV3Qm94PSIwIDAgNDUgNDUiPjxwYXRoIHN0cm9rZT0iIzAwMCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2Utd2lkdGg9IjEuNSIgZD0iTTIyLjUgOWE0IDQgMCAwIDAtMy4yMiA2LjM4IDYuNDggNi40OCAwIDAgMC0uODcgMTAuNjVjLTMgMS4wNi03LjQxIDUuNTUtNy40MSAxMy40N2gyM2MwLTcuOTItNC40MS0xMi40MS03LjQxLTEzLjQ3YTYuNDYgNi40NiAwIDAgMC0uODctMTAuNjVBNC4wMSA0LjAxIDAgMCAwIDIyLjUgOXoiLz48L3N2Zz4=)}
+</style>
+</head>
+<body>
+
+<section class="screen" id="setup">
+  <h1>Bedenkzeit</h1>
+  <div class="card">
+    <b>Einrichtung (für Eltern)</b>
+    <ol>
+      <li>Auf diesem Tablet bei <a href="https://lichess.org/login">lichess.org</a> mit dem Konto deines Kindes anmelden.</li>
+      <li><a href="https://lichess.org/account/oauth/token/create?scopes[]=board:play&scopes[]=tournament:write&description=Bedenkzeit">Hier einen Token erstellen</a> (die zwei Rechte sind schon ausgewählt), dann den Token kopieren.</li>
+      <li>Token hier einfügen und eine Eltern-PIN wählen.</li>
+    </ol>
+    <label for="tokIn">Lichess-Token</label>
+    <input id="tokIn" autocomplete="off" placeholder="lip_…">
+    <label for="pinIn">Eltern-PIN (mind. 4 Ziffern)</label>
+    <input id="pinIn" type="password" inputmode="numeric" autocomplete="off">
+    <div class="msg" id="setupMsg"></div>
+    <button class="pri" id="setupSave" style="width:100%">Speichern</button>
+  </div>
+</section>
+
+<section class="screen" id="home">
+  <h1 id="hello">Hallo!</h1>
+  <div class="card">
+    <b>Schnelle Partie</b> <span class="mute">· gewertet</span>
+    <div class="row" style="margin-top:10px">
+      <button class="pri" data-seek="10,0">10 + 0</button>
+      <button class="pri" data-seek="15,10">15 + 10</button>
+    </div>
+  </div>
+  <div class="row" style="margin:12px 0 20px">
+    <button id="openPlan">Turnierplan</button>
+    <button class="pri" id="openStand" hidden>Tabelle</button>
+  </div>
+  <div class="row" style="justify-content:space-between"><h2>Arenen (Rapid)</h2><button id="reload">Neu laden</button></div>
+  <div class="msg" id="homeMsg"></div>
+  <div id="arenas"></div>
+  <p style="margin-top:28px"><button id="openSettings">Einstellungen (Eltern)</button></p>
+</section>
+
+<section class="screen" id="wait">
+  <h1 id="waitT">Suche …</h1>
+  <div class="card"><p id="waitS">Warte auf einen Gegner …</p>
+  <button id="waitCancel" style="width:100%">Abbrechen</button></div>
+  <div class="card stand" id="waitStand" hidden></div>
+</section>
+
+<section class="screen" id="arena">
+  <h1 id="arName" style="margin:4px 0 6px">Arena</h1>
+  <div class="sinfo" id="arHead"></div>
+  <div id="arCond"></div>
+  <div class="plist" id="arList"></div>
+  <div class="mute" id="arMore" style="text-align:center;padding:16px"></div>
+  <div class="abar"><div class="abin">
+    <div class="msg" id="arMsg"></div>
+    <div class="row"><button class="pri" id="arJoin">Beitreten</button><div class="anote" id="arNote" hidden></div><button id="arBack">Zurück</button></div>
+  </div></div>
+</section>
+
+<section class="screen" id="plan">
+  <div class="row" style="justify-content:space-between"><h1 style="margin:4px 0">Turnierplan</h1><button id="planBack">Zurück</button></div>
+  <label class="tog"><input type="checkbox" id="planOnly"> Nur spielbare</label>
+  <div class="msg" id="planMsg"></div>
+  <div id="planList"></div>
+</section>
+
+<section class="screen" id="game">
+  <div class="pl" id="oppRow"><span id="oppName">…</span><div class="clk" id="oppClk">--:--</div></div>
+  <div id="bwrap"><div id="board"></div><div id="lock"></div>
+    <div id="gstand"><button id="gstandHide" style="width:100%;margin-bottom:10px">Brett ansehen</button><div class="stand" id="gstandBody"></div></div></div>
+  <div class="pl" id="myRow"><span id="myName">…</span><div class="clk" id="myClk">--:--</div></div>
+  <div id="bar"></div>
+  <div class="gfoot"><div id="rate"></div><div class="msg" id="gmsg"></div><button id="resignBtn">Aufgeben</button></div>
+</section>
+
+<section class="screen" id="settings">
+  <h1>Einstellungen</h1>
+  <div class="card">
+    <label for="cPause">Sperre nach jedem Gegnerzug (Sekunden)</label><input id="cPause" type="number" inputmode="numeric" min="0" max="60">
+    <label for="cFrom">Sperre ab Zug Nr.</label><input id="cFrom" type="number" inputmode="numeric" min="1" max="60">
+    <label for="cOff">Keine Sperre, wenn eigene Uhr unter (Sekunden)</label><input id="cOff" type="number" inputmode="numeric" min="0" max="600">
+    <label for="cPin">Neue PIN (leer lassen = unverändert)</label><input id="cPin" type="password" inputmode="numeric" autocomplete="off">
+    <div class="msg" id="setMsg"></div>
+    <div class="row"><button class="pri" id="setSave">Speichern</button><button id="setBack">Zurück</button></div>
+  </div>
+  <div class="card"><button class="warn" id="unlink" style="width:100%">Lichess-Konto trennen</button></div>
+</section>
+
+<div class="modal" id="pinM"><div class="card">
+  <b>Eltern-PIN</b>
+  <input id="pinAsk" type="password" inputmode="numeric" autocomplete="off" style="margin-top:10px">
+  <div class="msg" id="pinMsg"></div>
+  <div class="row"><button class="pri" id="pinOk">OK</button><button id="pinCancel">Abbrechen</button></div>
+</div></div>
+
+<div class="modal" id="resignM"><div class="card">
+  <b>Wirklich aufgeben?</b>
+  <div class="row" style="margin-top:12px"><button class="warn" id="resignYes">Ja, aufgeben</button><button id="resignNo">Weiterspielen</button></div>
+</div></div>
+
+<div class="modal" id="drawM"><div class="card">
+  <b>Dein Gegner bietet Remis an.</b>
+  <div class="row" style="margin-top:12px"><button id="drawYes">Annehmen</button><button class="pri" id="drawNo">Ablehnen</button></div>
+</div></div>
+
+
+<div class="modal" id="promoM"><div class="card">
+  <b>Umwandeln in:</b>
+  <div class="promo" style="margin-top:12px" id="promoBtns"></div>
+  <button id="promoCancel" style="width:100%;margin-top:10px">Abbrechen</button>
+</div></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const API='https://lichess.org';
+const store={
+  get(k,d){try{const v=localStorage.getItem('bz_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
+  set(k,v){try{localStorage.setItem('bz_'+k,JSON.stringify(v))}catch(e){}},
+  del(k){try{localStorage.removeItem('bz_'+k)}catch(e){}}
+};
+let token=store.get('token',''), pin=store.get('pin','');
+let cfg=Object.assign({pause:10,from:5,off:60},store.get('cfg',{}));
+let me=null, evCtl=null, seekCtl=null, gameCtl=null, arenaId=null, arenaPoll=null, G=null;
+
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hdr=()=>({Authorization:'Bearer '+token});
+const show=id=>document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===id));
+const msg=(id,t)=>{$(id).textContent=t||''};
+const modal=(id,on)=>$(id).classList.toggle('on',on);
+
+async function errText(r){try{const j=await r.json();return j.error||JSON.stringify(j)}catch(e){return 'Fehler '+r.status}}
+async function httpErr(r){const e=new Error(await errText(r));e.status=r.status;return e}
+// Lichess: after a 429, wait a full minute before calling the API again.
+const retryDelay=(e,d)=>e&&e.status===429?61000:d;
+async function api(path,opt={}){
+  const r=await fetch(API+path,{...opt,headers:{...hdr(),...(opt.headers||{})}});
+  if(!r.ok)throw await httpErr(r);
+  return r;
+}
+// idle: abort the stream if no bytes (incl. keep-alive newlines) arrive for that many ms.
+// Catches connections that silently die while the tablet sleeps.
+async function stream(path,onLine,signal,opt={},idle=0){
+  const r=await fetch(API+path,{...opt,signal,headers:{...hdr(),...(opt.headers||{})}});
+  if(!r.ok)throw await httpErr(r);
+  const rd=r.body.getReader(),dec=new TextDecoder();let buf='',wd=null;
+  const arm=()=>{if(!idle)return;clearTimeout(wd);wd=setTimeout(()=>{console.warn('stream idle, reconnecting',path);rd.cancel().catch(()=>{})},idle)};
+  arm();
+  try{for(;;){
+    const {done,value}=await rd.read();if(done)break;arm();
+    buf+=dec.decode(value,{stream:true});let i;
+    while((i=buf.indexOf('\n'))>=0){
+      const line=buf.slice(0,i).trim();buf=buf.slice(i+1);
+      if(line){try{onLine(JSON.parse(line))}catch(e){console.error(e)}}
+    }
+  }}finally{clearTimeout(wd)}
+}
+
+/* ---------- start / setup ---------- */
+async function start(){
+  if(!token||!pin){show('setup');return}
+  try{
+    const a=await (await api('/api/account')).json();
+    me=a.id;$('hello').textContent='Hallo, '+a.username+'!';
+  }catch(e){
+    // Only a rejected token sends the child to the parent setup screen;
+    // no Wi-Fi yet (e.g. right after waking the tablet) just retries.
+    if(e.status===401||e.status===403){msg('setupMsg','Token funktioniert nicht: '+e.message);show('setup');return}
+    hideWaitStand();show('wait');$('waitT').textContent='Keine Verbindung';$('waitS').textContent='Ich versuche es gleich nochmal …';
+    $('waitCancel').textContent='Nochmal versuchen';$('waitCancel').onclick=start;
+    clearTimeout(start.t);start.t=setTimeout(start,retryDelay(e,5000));return;
+  }
+  clearTimeout(start.t);show('home');loadArenas();listen();restoreArena();
+}
+$('setupSave').onclick=()=>{
+  const t=$('tokIn').value.trim(), p=$('pinIn').value.trim();
+  if(!t){msg('setupMsg','Bitte Token einfügen.');return}
+  if(!/^\d{4,}$/.test(p)){msg('setupMsg','PIN: mindestens 4 Ziffern.');return}
+  token=t;pin=p;store.set('token',t);store.set('pin',p);msg('setupMsg','');start();
+};
+
+/* ---------- event stream ---------- */
+function listen(){
+  if(evCtl||!token)return;
+  evCtl=new AbortController();
+  stream('/api/stream/event',ev=>{
+    if(ev.type==='gameStart'){
+      const id=ev.game.gameId||ev.game.id;
+      // Never jump away from a game that is still running (on every reconnect
+      // Lichess re-announces all ongoing games, e.g. correspondence games).
+      if(!G||G.ended)openGame(id);
+    }
+  },evCtl.signal,{},30000).then(()=>3000,e=>retryDelay(e,3000))
+   .then(d=>{evCtl=null;if(token)setTimeout(listen,d)});
+}
+function reconnectAll(){
+  if(!token)return;
+  if(evCtl)evCtl.abort();else listen();
+  if(G&&!G.ended)connectGame(G.id);
+  keepAwake();
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&me)reconnectAll()});
+window.addEventListener('online',()=>{if(me)reconnectAll()});
+
+/* keep the screen on during a game, so the connection does not die mid-game */
+let wake=null;
+async function keepAwake(){
+  const want=G&&!G.ended&&document.visibilityState==='visible';
+  try{
+    if(want&&!wake&&navigator.wakeLock){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{wake=null})}
+    else if(!want&&wake){await wake.release();wake=null}
+  }catch(e){}
+}
+
+/* ---------- quick game ---------- */
+document.querySelectorAll('[data-seek]').forEach(b=>b.onclick=()=>{
+  const [t,inc]=b.dataset.seek.split(',');
+  msg('homeMsg','');hideWaitStand();show('wait');
+  $('waitT').textContent=`Suche Gegner (${t} + ${inc})`;
+  $('waitS').textContent='Gewertete Partie. Das kann ein bisschen dauern …';
+  $('waitCancel').textContent='Abbrechen';
+  seekCtl=new AbortController();
+  const body=new URLSearchParams({rated:'true',time:t,increment:inc,variant:'standard'});
+  stream('/api/board/seek',()=>{},seekCtl.signal,{method:'POST',body}).catch(e=>{
+    if(e.name!=='AbortError'&&!G){show('home');msg('homeMsg','Suche fehlgeschlagen: '+e.message)}
+  });
+  $('waitCancel').onclick=()=>{if(seekCtl)seekCtl.abort();seekCtl=null;show('home')};
+});
+
+/* ---------- arenas ---------- */
+const hm=ms=>new Date(ms).toLocaleTimeString('de-AT',{hour:'2-digit',minute:'2-digit'});
+async function loadArenas(){
+  const el=$('arenas');el.innerHTML='<p class="mute">Lade …</p>';
+  try{
+    const j=await (await fetch(API+'/api/tournament')).json();
+    const live=(j.started||[]).map(t=>({...t,live:true}));
+    const list=[...live,...(j.created||[])]
+      .filter(t=>((t.variant&&t.variant.key)||'standard')==='standard'&&t.perf&&['rapid','classical'].includes(t.perf.key)&&!t.hasMaxRating)
+      .sort((a,b)=>(b.live?1:0)-(a.live?1:0)||a.startsAt-b.startsAt);
+    homeArenas=list;
+    el.innerHTML=list.length?list.map(t=>`<div class="card arena" data-a="${esc(t.id)}"><div><b>${esc(t.fullName)}</b>
+      <div class="mute">${esc(t.clock.limit/60)} + ${esc(t.clock.increment)} · ${t.live?'läuft':'Start '+esc(hm(t.startsAt))} · ${esc(t.nbPlayers)} Spieler</div></div>
+      <button class="pri">Ansehen</button></div>`).join('')
+      :'<p class="mute">Gerade keine Rapid-Arena. Später nochmal schauen.</p>';
+  }catch(e){el.innerHTML='<p class="mute">Arenen konnten nicht geladen werden.</p>'}
+}
+$('reload').onclick=loadArenas;
+let homeArenas=[];
+$('arenas').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)openArenaDetail(b.dataset.a,'home')});
+async function joinArena(id,name,msgId='homeMsg'){
+  msg(msgId,'');
+  try{
+    await api(`/api/tournament/${id}/join`,{method:'POST',body:new URLSearchParams({pairMeAsap:'true'})});
+    setArena(id,name);showArenaWait(name);pollArena();
+    return true;
+  }catch(e){msg(msgId,'Beitreten nicht möglich: '+e.message);return false}
+}
+// the joined arena survives an app reload, so home can offer its "Tabelle"
+let arenaName='';
+function setArena(id,name){
+  arenaId=id;arenaName=id?(name||arenaName):'';
+  if(id)store.set('arena',{id,name:arenaName});else store.del('arena');
+  $('openStand').hidden=!id;
+}
+async function restoreArena(){
+  const a=store.get('arena',null);if(!a||arenaId)return;
+  try{
+    const t=await (await api('/api/tournament/'+a.id)).json();
+    if(!t.isFinished&&t.me&&!t.me.withdraw){setArena(a.id,a.name);pollArena()}else setArena(null);
+  }catch(e){if(e.status===404)setArena(null)}
+}
+function showArenaWait(name){
+  show('wait');$('waitT').textContent=name||arenaName||'Arena';
+  $('waitS').textContent='Warte auf die nächste Partie …';
+  $('waitCancel').textContent='Arena verlassen';$('waitCancel').onclick=leaveArena;
+  $('waitStand').hidden=false;standShow($('waitStand'),arenaId);
+}
+function hideWaitStand(){$('waitStand').hidden=true}
+async function leaveArena(){
+  const id=arenaId;setArena(null);clearInterval(arenaPoll);hideWaitStand();show('home');loadArenas();
+  if(id){try{await api(`/api/tournament/${id}/withdraw`,{method:'POST'})}catch(e){}}
+}
+function pollArena(){
+  clearInterval(arenaPoll);
+  arenaPoll=setInterval(async()=>{
+    if(!arenaId)return;
+    try{
+      const t=await (await fetch(API+'/api/tournament/'+arenaId)).json();
+      if(t.isFinished){
+        setArena(null);clearInterval(arenaPoll);
+        $('waitS').textContent='Die Arena ist beendet.';
+        $('waitCancel').textContent='Zum Menü';$('waitCancel').onclick=()=>{hideWaitStand();show('home');loadArenas()};
+      }else if(!t.isStarted&&$('wait').classList.contains('on')){
+        $('waitS').textContent='Die Arena hat noch nicht begonnen. Es geht automatisch los.';
+      }
+    }catch(e){}
+  },20000);
+}
+$('openStand').onclick=()=>{if(arenaId)showArenaWait()};
+
+/* ---------- arena standings (only outside of games) ---------- */
+const S={el:null,id:null,timer:null,end:0,start:0,finished:false};
+function standShow(el,id){
+  if(!id)return;
+  if(S.el!==el||S.id!==id){S.end=S.start=0;S.finished=false;el.innerHTML='<p class="mute">Lade Tabelle …</p>'}
+  S.el=el;S.id=id;standRefresh();
+  clearInterval(S.timer);
+  S.timer=setInterval(()=>{
+    if(!S.el||!S.el.offsetParent){standStop();return}   // container hidden (e.g. a game started)
+    if(document.visibilityState==='visible')standRefresh();
+  },15000);
+}
+function standStop(){clearInterval(S.timer);S.timer=null;S.el=null}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&S.el&&S.el.offsetParent)standRefresh()});
+async function standRefresh(){
+  const el=S.el,id=S.id;if(!el||!id)return;
+  try{
+    const t=await (await api('/api/tournament/'+id)).json();
+    const pages=[t.standing||{page:1,players:[]}];
+    const myRank=t.me&&t.me.rank, myPage=myRank?Math.ceil(myRank/10):1;
+    if(myPage>1)pages.push((await (await api(`/api/tournament/${id}?page=${myPage}`)).json()).standing);
+    if(S.el!==el||S.id!==id)return;
+    S.finished=!!t.isFinished;
+    S.end=t.secondsToFinish?Date.now()+t.secondsToFinish*1000:0;
+    S.start=!t.isStarted&&t.secondsToStart?Date.now()+t.secondsToStart*1000:0;
+    const mine=pages.flatMap(p=>p.players).find(p=>p.name.toLowerCase()===me);
+    let head;
+    if(myRank)head=`Du: Platz ${myRank}`+(mine?` · ${mine.score} ${mine.score===1?'Punkt':'Punkte'}${mine.sheet&&mine.sheet.fire?' 🔥':''}`:'');
+    else head=t.me&&t.me.withdraw?'Du machst gerade Pause.':'Du spielst nicht mit.';
+    const row=p=>`<tr${p.name.toLowerCase()===me?' class="me"':''}><td class="r">${esc(p.rank)}</td><td>${p.title?esc(p.title)+' ':''}${esc(p.name)}</td><td class="rt">${esc(p.rating)}</td><td class="s">${esc(p.score)}${p.sheet&&p.sheet.fire?' 🔥':''}</td></tr>`;
+    let rows=pages[0].players.map(row).join('');
+    if(pages[1])rows+=`<tr class="gap"><td colspan="4">…</td></tr>`+pages[1].players.map(row).join('');
+    el.innerHTML=`<div class="smine">${esc(head)}</div>
+      <div class="sinfo"><span class="sclk"></span> · ${esc(t.nbPlayers)} Spieler</div>
+      ${rows?`<table class="st">${rows}</table>`:'<p class="mute">Noch keine Spieler.</p>'}`;
+    standClock();
+  }catch(e){if(!el.querySelector('.st'))el.innerHTML='<p class="mute">Tabelle konnte nicht geladen werden.</p>'}
+}
+const dur=ms=>{const s=Math.max(0,Math.round(ms/1000)),h=Math.floor(s/3600),m=Math.floor(s%3600/60),ss=s%60;
+  return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(ss).padStart(2,'0')};
+function standClock(){
+  document.querySelectorAll('.sclk').forEach(c=>{
+    c.textContent=S.finished?'Arena beendet':S.start?'Beginnt in '+dur(S.start-Date.now()):S.end?'Noch '+dur(S.end-Date.now()):'';
+  });
+}
+setInterval(standClock,1000);
+$('gstandHide').onclick=()=>{if(G){G.showStand=false;render()}};
+
+/* ---------- tournament schedule ---------- */
+// the list endpoint sends variant as {key:…}, the detail endpoint as a plain string
+const PLAYABLE=t=>((typeof t.variant==='string'?t.variant:t.variant&&t.variant.key)||'standard')==='standard'&&t.perf&&['rapid','classical'].includes(t.perf.key);
+const tcText=c=>{const m=c.limit/60;return ({0.25:'¼',0.5:'½',0.75:'¾'}[m]||m)+'+'+c.increment};
+const minText=n=>n>=60?Math.floor(n/60)+' Std'+(n%60?' '+(n%60)+' Min':''):n+' Min';
+function dayText(ms){
+  const d=new Date(ms),t=new Date();t.setHours(0,0,0,0);
+  const diff=Math.round((new Date(d).setHours(0,0,0,0)-t)/864e5);
+  return diff===0?'Heute':diff===1?'Morgen':d.toLocaleDateString('de-AT',{weekday:'short',day:'numeric',month:'numeric'});
+}
+let planData=[],planT=null;
+$('planOnly').checked=store.get('planOnly',true);
+$('planOnly').onchange=()=>{store.set('planOnly',$('planOnly').checked);renderPlan()};
+function openPlan(){msg('planMsg','');show('plan');loadPlan();clearInterval(planT);
+  planT=setInterval(()=>{if(!$('plan').classList.contains('on')){clearInterval(planT);return}if(document.visibilityState==='visible')loadPlan()},60000)}
+$('openPlan').onclick=openPlan;
+$('planBack').onclick=()=>{clearInterval(planT);show('home');loadArenas()};
+async function loadPlan(){
+  if(!planData.length)$('planList').innerHTML='<p class="mute">Lade …</p>';
+  try{
+    const j=await (await fetch(API+'/api/tournament')).json();
+    planData=[...(j.started||[]).map(t=>({...t,live:true})),...(j.created||[])];
+    renderPlan();
+  }catch(e){if(!planData.length)$('planList').innerHTML='<p class="mute">Turnierplan konnte nicht geladen werden.</p>'}
+}
+function renderPlan(){
+  const only=$('planOnly').checked;
+  const live=planData.filter(t=>t.live).sort((a,b)=>a.startsAt-b.startsAt);
+  const next=planData.filter(t=>!t.live).sort((a,b)=>a.startsAt-b.startsAt);
+  const item=t=>{
+    const ok=PLAYABLE(t),ten=ok&&t.clock.limit===600&&t.clock.increment===0;
+    if(only&&!ok)return '';
+    const chip=t.live?`<span class="chip live">läuft · noch ${minText(Math.max(1,Math.round((t.finishesAt-Date.now())/6e4)))}</span>`:'';
+    return `<div class="pit${ten?' ten':''}${ok?'':' off'}" data-t="${esc(t.id)}">
+      <div class="tm">${esc(hm(t.startsAt))}</div>
+      <div class="bd"><div class="nm">${esc(t.fullName)}</div>
+        <div class="sub"><span class="tc">${esc(tcText(t.clock))}</span> · ${esc(minText(t.minutes))} · ${esc(t.nbPlayers)} Spieler${ok?'':' · Mit Bedenkzeit nicht spielbar'}</div></div>
+      ${chip}</div>`;
+  };
+  let h='';
+  const liveH=live.map(item).join('');
+  if(liveH)h+=`<div class="ph">Läuft gerade</div>`+liveH;
+  let lastHead='';
+  for(const t of next){
+    const it=item(t);if(!it)continue;
+    const d=new Date(t.startsAt),head=dayText(t.startsAt)+' · '+String(d.getHours()).padStart(2,'0')+':00';
+    if(head!==lastHead){h+=`<div class="ph">${esc(head)}</div>`;lastHead=head}
+    h+=it;
+  }
+  $('planList').innerHTML=h||'<p class="mute">Gerade keine passenden Arenen.</p>';
+}
+$('planList').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b)openArenaDetail(b.dataset.t,'plan')});
+
+/* ---------- arena detail screen (before joining) ---------- */
+// Player list is loaded 10 at a time (?page=N) as he scrolls; before the start Lichess
+// already returns the registered players sorted by rating with 0 points.
+const AD={id:null,from:'home',name:'',nb:0,pages:0,loading:false,timer:null,end:0,start:0,finished:false,joined:false};
+const arOn=()=>$('arena').classList.contains('on');
+const pRow=p=>`<div class="prow${p.name.toLowerCase()===me?' me':''}"><span class="r">${esc(p.rank)}</span><span>${p.title?esc(p.title)+' ':''}${esc(p.name)}</span><span class="rt">${esc(p.rating)}</span><span class="s">${esc(p.score)}${p.sheet&&p.sheet.fire?' 🔥':''}</span></div>`;
+function openArenaDetail(id,from){
+  const known=planData.find(t=>t.id===id)||homeArenas.find(t=>t.id===id)||{};
+  Object.assign(AD,{id,from,name:known.fullName||'Arena',nb:0,pages:0,loading:false,end:0,start:0,finished:false,joined:false});
+  $('arName').textContent=AD.name;$('arHead').textContent='';$('arCond').innerHTML='';$('arList').innerHTML='';
+  $('arMore').textContent='Lade …';msg('arMsg','');$('arJoin').hidden=false;$('arJoin').disabled=true;$('arJoin').textContent='Beitreten';$('arNote').hidden=true;
+  show('arena');window.scrollTo(0,0);arRefresh();
+  clearInterval(AD.timer);
+  AD.timer=setInterval(()=>{if(!arOn()){clearInterval(AD.timer);return}if(document.visibilityState==='visible')arRefresh()},15000);
+}
+function arStatus(){
+  const el=$('arStatus');if(!el)return;
+  el.textContent=AD.finished?'beendet':AD.end?`läuft – noch ${minText(Math.max(1,Math.ceil((AD.end-Date.now())/6e4)))}.`
+    :AD.start?`Startet um ${hm(AD.start)}`+(dayText(AD.start)!=='Heute'?` (${dayText(AD.start)})`:''):'';
+}
+setInterval(()=>{if(AD.id&&arOn())arStatus()},1000);
+async function arRefresh(){
+  const id=AD.id;
+  try{
+    const d=await (await api('/api/tournament/'+id)).json();   // with the token: verdicts + "me"
+    if(AD.id!==id)return;
+    AD.name=d.fullName||AD.name;AD.nb=d.nbPlayers||0;AD.finished=!!d.isFinished;
+    AD.end=d.isStarted&&d.secondsToFinish?Date.now()+d.secondsToFinish*1000:0;
+    AD.start=!d.isStarted&&d.startsAt?Date.parse(d.startsAt):0;
+    AD.joined=!!(d.me&&!d.me.withdraw);
+    $('arName').textContent=AD.name;
+    $('arHead').innerHTML=`<b>${esc(tcText(d.clock))}</b> · ${esc(minText(d.minutes))} · <span id="arStatus"></span> · ${esc(AD.nb)} Spieler`;arStatus();
+    const v=d.verdicts||{list:[],accepted:true}, ok=PLAYABLE(d);
+    $('arCond').innerHTML=ok&&v.list&&v.list.length?'<ul class="cond">'+v.list.map(c=>`<li>${c.verdict==='ok'?'✓':'✗'} ${esc(c.condition)}${c.verdict!=='ok'&&c.verdict?' – '+esc(c.verdict):''}</li>`).join('')+'</ul>':'';
+    // bottom bar
+    const note=!ok?'Mit Bedenkzeit nicht spielbar':AD.finished?'Die Arena ist beendet.':'';
+    $('arJoin').hidden=!!note;$('arNote').hidden=!note;$('arNote').textContent=note;
+    if(!note){
+      $('arJoin').textContent=AD.joined?'Zur Arena':'Beitreten';
+      $('arJoin').disabled=!AD.joined&&v.accepted===false;
+      if(!AD.joined&&v.accepted===false)msg('arMsg','Du kannst hier (noch) nicht mitspielen.');
+    }
+    arPage(1,d.standing);
+    // refresh the other pages that are on screen right now
+    for(const tb of $('arList').querySelectorAll('.pg')){
+      const n=+tb.dataset.p,r=tb.getBoundingClientRect();
+      if(n>1&&r.bottom>0&&r.top<innerHeight)arPage(n,(await (await api(`/api/tournament/${id}?page=${n}`)).json()).standing);
+    }
+    arMore();
+  }catch(e){if(!AD.pages)$('arMore').textContent='Konnte nicht geladen werden.'}
+}
+function arPage(n,st){
+  if(!st)return;
+  const html=(st.players||[]).map(pRow).join('');
+  let tb=$('arList').querySelector(`.pg[data-p="${n}"]`);
+  if(!tb){tb=document.createElement('div');tb.className='pg';tb.dataset.p=n;$('arList').appendChild(tb)}
+  tb.innerHTML=html;AD.pages=Math.max(AD.pages,n);
+  $('arMore').textContent=AD.pages*10<AD.nb?'Lade …':AD.nb?'':'Noch keine Spieler.';
+}
+// load the next page when the end of the list comes near
+async function arMore(){
+  const id=AD.id;
+  while(AD.id===id&&arOn()&&!AD.loading&&AD.pages*10<AD.nb&&$('arMore').getBoundingClientRect().top<innerHeight+800){
+    AD.loading=true;
+    try{const n=AD.pages+1;const st=(await (await api(`/api/tournament/${id}?page=${n}`)).json()).standing;if(AD.id===id)arPage(n,st)}
+    catch(e){break}
+    finally{AD.loading=false}
+  }
+}
+addEventListener('scroll',()=>{if(AD.id&&arOn())arMore()},{passive:true});
+$('arBack').onclick=()=>{clearInterval(AD.timer);if(AD.from==='plan')openPlan();else{show('home');loadArenas()}};
+$('arJoin').onclick=async()=>{
+  const id=AD.id,name=AD.name;$('arJoin').disabled=true;
+  if(AD.joined){setArena(id,name);showArenaWait(name);pollArena();return}
+  if(!await joinArena(id,name,'arMsg'))$('arJoin').disabled=false;
+};
+
+/* ---------- chess helpers (no engine) ---------- */
+const START='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
+function fenBoard(f){
+  const b=[];f.split('/').reverse().forEach((r,y)=>{b[y]=[];for(const c of r){if(/\d/.test(c))for(let i=0;i<+c;i++)b[y].push(null);else b[y].push(c)}});
+  return b;
+}
+const fx=c=>c.charCodeAt(0)-97, ry=c=>+c-1;
+function applyUci(b,m){
+  const x1=fx(m[0]),y1=ry(m[1]),x2=fx(m[2]),y2=ry(m[3]),p=b[y1][x1];if(!p)return;
+  const t=p.toLowerCase();
+  if(t==='k'&&Math.abs(x2-x1)===2){const rf=x2>x1?7:0,rt=x2>x1?5:3;b[y1][rt]=b[y1][rf];b[y1][rf]=null}
+  if(t==='p'&&x1!==x2&&!b[y2][x2])b[y1][x2]=null;
+  b[y2][x2]=m[4]?(p===p.toUpperCase()?m[4].toUpperCase():m[4]):p;b[y1][x1]=null;
+}
+const sqName=(x,y)=>'abcdefgh'[x]+(y+1);
+const pieceAt=(b,n)=>b[ry(n[1])][fx(n[0])];
+function boardNow(extra){const b=fenBoard(G.fen);G.moves.forEach(m=>applyUci(b,m));if(extra)applyUci(b,extra);return b}
+// whiteToMove: handles games that start from a custom position with black to move
+const whiteToMove=()=>(G.moves.length%2===0)===G.whiteFirst;
+const myTurn=()=>whiteToMove()===(G.color==='white');
+const isLocked=()=>G&&G.status==='started'&&Date.now()<G.lockUntil;
+
+/* ---------- game ---------- */
+function openGame(id){
+  if(seekCtl){seekCtl.abort();seekCtl=null}
+  G={id,color:'white',fen:START,whiteFirst:true,moves:[],wtime:0,btime:0,stamp:Date.now(),status:'started',sel:null,pending:null,sending:false,lockUntil:0,lockedPly:-1,white:null,black:null,ended:false,gone:null};
+  modal('drawM',false);modal('resignM',false);modal('promoM',false);modal('pinM',false);msg('gmsg','');
+  show('game');render();connectGame(id);keepAwake();
+}
+function connectGame(id){
+  if(gameCtl)gameCtl.abort();const ctl=gameCtl=new AbortController();
+  clearTimeout(connectGame.t);
+  stream('/api/board/game/stream/'+id,l=>onGameLine(id,l),ctl.signal,{},30000)
+    .then(()=>2000,e=>{
+      if(e.name!=='AbortError'&&G&&G.id===id&&!G.ended)msg('gmsg','Verbindung unterbrochen – verbinde neu …');
+      return retryDelay(e,2000);
+    })
+    .then(d=>{
+      // a newer connectGame() call replaced this stream, or the account was unlinked
+      if(ctl!==gameCtl||!token)return;
+      if(G&&G.id===id&&!G.ended)connectGame.t=setTimeout(()=>{if(G&&G.id===id&&!G.ended)connectGame(id)},d);
+    });
+}
+function onGameLine(id,l){
+  if(!G||G.id!==id)return;
+  if(l.type==='gameFull'){
+    G.white=l.white||{};G.black=l.black||{};
+    G.color=(G.black.id===me)?'black':'white';
+    G.tour=l.tournamentId||null;G.rated=l.rated;
+    if(l.initialFen&&l.initialFen!=='startpos'){const f=l.initialFen.split(' ');G.fen=f[0];G.whiteFirst=f[1]!=='b'}
+    onState(l.state);
+  }else if(l.type==='gameState')onState(l);
+  else if(l.type==='opponentGone'){G.gone=l.gone?Date.now()+(l.claimWinInSeconds||0)*1000:null;render()}
+}
+function onState(s){
+  G.moves=s.moves?s.moves.split(' '):[];
+  G.wtime=s.wtime;G.btime=s.btime;G.stamp=Date.now();G.status=s.status;G.winner=s.winner;
+  msg('gmsg','');
+  const oppDraw=G.color==='white'?s.bdraw:s.wdraw;
+  modal('drawM',!!oppDraw&&s.status==='started');
+  if(G.pending&&!myTurn()){G.pending=null;G.sending=false}
+  const ply=G.moves.length;
+  if(s.status==='started'&&myTurn()&&ply!==G.lockedPly){
+    G.lockedPly=ply;G.sel=null;G.pending=null;
+    const moveNo=Math.floor(ply/2)+1, myMs=G.color==='white'?G.wtime:G.btime;
+    if(ply>0&&moveNo>=cfg.from&&cfg.pause>0&&myMs>cfg.off*1000){
+      G.lockUntil=Date.now()+cfg.pause*1000;
+      clearTimeout(G.lockT);G.lockT=setTimeout(render,cfg.pause*1000+50);
+    }else G.lockUntil=0;
+  }
+  if(s.status!=='started'&&!G.ended&&G.tour)G.showStand=true;   // arena game over: show the standings
+  if(s.status!=='started'&&!G.ended)startRating(G,s.status);
+  if(s.status!=='started'){G.ended=true;G.pending=null;G.gone=null;modal('promoM',false);modal('drawM',false);if(gameCtl)gameCtl.abort();keepAwake()}
+  render();
+}
+const pname=p=>!p?'…':p.aiLevel?'Computer Stufe '+p.aiLevel:(p.name||p.id||'?')+(p.rating?' ('+p.rating+')':'');
+const REASON={mate:'Schachmatt',resign:'Aufgabe',outoftime:'Zeit abgelaufen',timeout:'Gegner ist weg',stalemate:'Patt',draw:'Remis vereinbart',aborted:'Partie abgebrochen',noStart:'Partie nicht begonnen',insufficientMaterial:'Zu wenig Material'};
+
+/* ---------- rating change after the game ---------- */
+// Lichess may need a few seconds to compute ratingDiff: try at ~1, 3, 6 and 10 s after the end.
+function startRating(g,status){
+  if(status==='aborted'||status==='noStart'){g.rate=null;return}
+  if(g.rated===false){g.rate={casual:true};return}
+  g.rate={loading:true};
+  const delays=[1000,2000,3000,4000];let n=0;
+  const attempt=async()=>{
+    if(G!==g)return;   // the next (arena) game already started: drop it quietly
+    try{
+      const j=await (await api('/game/export/'+g.id,{headers:{Accept:'application/json'}})).json();
+      if(G!==g)return;
+      if(j.rated===false){g.rate={casual:true};render();return}
+      const mine=j.players&&j.players[g.color], opp=j.players&&j.players[g.color==='white'?'black':'white'];
+      if(mine&&typeof mine.ratingDiff==='number'){g.rate={mine,opp};render();return}
+    }catch(e){}
+    if(n<delays.length)setTimeout(attempt,delays[n++]);
+    else{g.rate={failed:true};if(G===g)render()}
+  };
+  setTimeout(attempt,delays[n++]);
+}
+function rateHtml(r){
+  if(!r)return '';
+  if(r.casual)return '<div class="note">Nicht gewertet</div>';
+  if(r.loading)return '<div class="note">Wertung wird berechnet …</div>';
+  if(r.failed)return '<div class="note">Wertung gerade nicht verfügbar.</div>';
+  const line=(p,label,cls)=>{
+    if(!p||p.rating==null)return '';
+    const d=p.ratingDiff||0, txt=d>0?'+'+d:d<0?'−'+(-d):'±0';
+    const nm=(p.user&&p.user.name)||(p.aiLevel?'Computer Stufe '+p.aiLevel:'?');
+    return `<div class="rl${cls}"><span class="who">${label} (${esc(nm)})</span><span class="num">${esc(p.rating)}${p.provisional?'?':''}</span>`+
+      `<span class="num ${d>0?'pos':d<0?'neg':'zero'}">${txt}</span><span class="num">→ ${esc(p.rating+d)}</span></div>`;
+  };
+  return line(r.mine,'Du',' me')+line(r.opp,'Gegner','');
+}
+
+function render(){
+  if(!G)return;
+  const b=boardNow(G.pending);
+  const all=G.pending?[...G.moves,G.pending]:G.moves, last=all[all.length-1]||'';
+  const flip=G.color==='black';let h='';
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const y=flip?r:7-r,x=flip?7-c:c,n=sqName(x,y),p=b[y][x];
+    let cl='sq '+((x+y)%2?'l':'d');
+    if(last&&(last.slice(0,2)===n||last.slice(2,4)===n))cl+=' last';
+    if(G.sel===n)cl+=' sel';
+    h+=`<div class="${cl}" data-s="${n}">${p?`<span class="pc ${p===p.toUpperCase()?'w':'b'}${p.toLowerCase()}"></span>`:''}${c===0?`<span class="coord">${y+1}</span>`:''}</div>`;
+  }
+  $('board').innerHTML=h;
+  $('lock').classList.toggle('on',isLocked());
+  // standings overlay: only once an arena game is over, never during play
+  $('rate').innerHTML=G.ended?rateHtml(G.rate):'';
+  const standOn=!!(G.ended&&G.tour&&G.showStand);
+  $('gstand').classList.toggle('on',standOn);
+  if(standOn&&(S.el!==$('gstandBody')||S.id!==G.tour))standShow($('gstandBody'),G.tour);
+  $('oppName').textContent=pname(G.color==='white'?G.black:G.white);
+  $('myName').textContent=pname(G.color==='white'?G.white:G.black);
+  const bar=$('bar');
+  if(G.status!=='started'){
+    const res=G.winner?(G.winner===G.color?'Gewonnen!':'Verloren.'):(G.status==='aborted'||G.status==='noStart'?'':'Remis.');
+    bar.innerHTML=`<div style="flex:2"><b>${esc(res)}</b> <span class="mute">${esc(REASON[G.status]||'')}</span></div>${G.tour&&!G.showStand?'<button id="standBtn">Tabelle</button>':''}<button class="pri" id="afterBtn">${arenaId?'Weiter':'Zum Menü'}</button>`;
+    $('resignBtn').style.display='none';
+  }else{
+    $('resignBtn').style.display='';
+    if(G.pending)bar.innerHTML=`<button id="undoBtn">Zurück</button><button class="pri" id="sendBtn"${G.sending?' disabled':''}>Zug senden</button>`;
+    else if(G.gone&&!myTurn())bar.innerHTML=`<span class="mute" id="goneTxt"></span><button class="pri" id="claimBtn" style="display:none">Sieg beanspruchen</button>`;
+    else bar.innerHTML=`<span class="mute">${myTurn()?'Du bist dran.':'Gegner denkt …'}</span>`;
+  }
+  tick();
+}
+function tickGone(){
+  const t=$('goneTxt');if(!t||!G||!G.gone)return;
+  const s=Math.ceil((G.gone-Date.now())/1000);
+  t.textContent=s>0?`Dein Gegner ist weg. Du kannst in ${s} s den Sieg beanspruchen.`:'Dein Gegner ist weg.';
+  $('claimBtn').style.display=s>0?'none':'';
+}
+function fmt(ms){
+  ms=Math.max(0,ms);const s=ms/1000;
+  if(s<10)return '0:0'+s.toFixed(1);
+  const m=Math.floor(s/60),ss=Math.floor(s%60);return m+':'+String(ss).padStart(2,'0');
+}
+function tick(){
+  if(!G||!$('game').classList.contains('on'))return;
+  let w=G.wtime,b=G.btime;
+  const running=G.status==='started'&&G.moves.length>=2;
+  if(running){const el=Date.now()-G.stamp;if(whiteToMove())w-=el;else b-=el}
+  const mine=G.color==='white'?w:b, opp=G.color==='white'?b:w;
+  const myRun=running&&myTurn(), oppRun=running&&!myTurn();
+  $('myClk').textContent=fmt(mine);$('oppClk').textContent=fmt(opp);
+  $('myClk').className='clk'+(myRun?(mine<30000?' low':' run'):'');
+  $('oppClk').className='clk'+(oppRun?(opp<30000?' low':' run'):'');
+  tickGone();
+}
+setInterval(tick,200);
+
+$('board').addEventListener('click',e=>{
+  const sq=e.target.closest('.sq');
+  if(!sq||!G||G.status!=='started'||!myTurn()||G.pending||isLocked())return;
+  const n=sq.dataset.s,b=boardNow(),p=pieceAt(b,n);
+  const own=p&&((p===p.toUpperCase())===(G.color==='white'));
+  if(own){G.sel=G.sel===n?null:n;render();return}
+  if(!G.sel)return;
+  const fp=pieceAt(b,G.sel),uci=G.sel+n;
+  if(fp.toLowerCase()==='p'&&(n[1]==='8'||n[1]==='1')){askPromo(uci);return}
+  G.sel=null;G.pending=uci;render();
+});
+function askPromo(uci){
+  const white=G.color==='white';
+  $('promoBtns').innerHTML=['q','r','b','n'].map(k=>`<button data-p="${k}"><span class="pc ${white?'w':'b'}${k}"></span></button>`).join('');
+  $('promoBtns').onclick=e=>{const btn=e.target.closest('[data-p]');if(!btn||!G)return;modal('promoM',false);G.sel=null;G.pending=uci+btn.dataset.p;render()};
+  modal('promoM',true);
+}
+$('bar').addEventListener('click',async e=>{
+  const id=e.target.id;
+  if(id==='undoBtn'){G.pending=null;G.sel=null;render()}
+  else if(id==='sendBtn'&&G.pending&&!G.sending){
+    G.sending=true;render();
+    try{await api(`/api/board/game/${G.id}/move/${G.pending}`,{method:'POST'})}
+    catch(err){G.pending=null;G.sending=false;msg('gmsg','Dieser Zug ist nicht erlaubt.');render()}
+  }else if(id==='standBtn'&&G){
+    G.showStand=true;render();
+  }else if(id==='claimBtn'&&G){
+    try{await api(`/api/board/game/${G.id}/claim-victory`,{method:'POST'})}catch(err){msg('gmsg',err.message)}
+  }else if(id==='afterBtn'){
+    G=null;keepAwake();
+    if(arenaId)showArenaWait();else{show('home');loadArenas()}
+  }
+});
+$('promoCancel').onclick=()=>{modal('promoM',false);if(G){G.sel=null;render()}};
+$('resignBtn').onclick=()=>modal('resignM',true);
+$('resignNo').onclick=()=>modal('resignM',false);
+$('resignYes').onclick=async()=>{modal('resignM',false);if(!G)return;
+  try{await api(`/api/board/game/${G.id}/${G.moves.length<2?'abort':'resign'}`,{method:'POST'})}catch(e){msg('gmsg',e.message)}};
+$('drawYes').onclick=()=>{modal('drawM',false);if(G)api(`/api/board/game/${G.id}/draw/yes`,{method:'POST'}).catch(()=>{})};
+$('drawNo').onclick=()=>{modal('drawM',false);if(G)api(`/api/board/game/${G.id}/draw/no`,{method:'POST'}).catch(()=>{})};
+
+/* ---------- parent settings ---------- */
+$('openSettings').onclick=()=>{$('pinAsk').value='';msg('pinMsg','');modal('pinM',true);$('pinAsk').focus()};
+$('pinCancel').onclick=()=>modal('pinM',false);
+$('pinOk').onclick=()=>{
+  if($('pinAsk').value!==pin){msg('pinMsg','Falsche PIN.');return}
+  modal('pinM',false);
+  $('cPause').value=cfg.pause;$('cFrom').value=cfg.from;$('cOff').value=cfg.off;$('cPin').value='';msg('setMsg','');
+  show('settings');
+};
+$('setSave').onclick=()=>{
+  const n=(id,lo,hi)=>Math.min(hi,Math.max(lo,parseInt($(id).value,10)||0));
+  const np=$('cPin').value.trim();
+  if(np&&!/^\d{4,}$/.test(np)){msg('setMsg','PIN: mindestens 4 Ziffern.');return}
+  cfg={pause:n('cPause',0,60),from:n('cFrom',1,60),off:n('cOff',0,600)};store.set('cfg',cfg);
+  if(np){pin=np;store.set('pin',np)}
+  msg('setMsg','Gespeichert.');
+};
+$('setBack').onclick=()=>{show('home');loadArenas()};
+$('unlink').onclick=()=>{
+  store.del('token');token='';me=null;
+  if(evCtl)evCtl.abort();if(gameCtl)gameCtl.abort();
+  $('tokIn').value='';$('pinIn').value='';msg('setupMsg','');show('setup');
+};
+
+start();
+}
+</script>
+</body>
+</html>
