@@ -58,8 +58,9 @@ ol{padding-left:22px}li{margin:6px 0}
 .pc{display:block;width:88%;height:88%;background-position:center;background-size:contain;background-repeat:no-repeat;pointer-events:none}
 .coord{position:absolute;font-size:11px;font-weight:600;left:3px;top:1px;pointer-events:none}
 .l .coord{color:var(--dark)}.d .coord{color:var(--light)}
-#lock,#plock{position:absolute;inset:0;background:rgba(20,30,50,.08);display:none}
+#lock,#plock{position:absolute;inset:0;background:rgba(20,30,50,.115);display:none}   /* frozen board: 11.5 % tint (was 8 %) */
 #lock.on,#plock.on{display:block}
+[hidden]{display:none!important}
 #bar,#pbar{grid-area:bar;min-height:60px;display:flex;gap:10px;align-items:center;justify-content:center;padding:6px 10px;text-align:center}
 #bar button,#pbar button{flex:1}
 .gfoot{grid-area:foot;display:flex;align-items:center;gap:10px;min-height:56px;padding:0 10px 6px}
@@ -127,8 +128,8 @@ textarea{font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;width:100%;min-heig
 .cdot{display:inline-block;width:12px;height:12px;border-radius:50%;border:1px solid #888;vertical-align:-1px;margin-right:4px}
 .cdot.w{background:#f2f2f2}.cdot.b{background:#111}
 /* ---- game review ---- */
-#review{--bs:min(100vw,calc(100vh - 330px));max-width:none;padding:0;height:100vh;overflow:hidden}
-@supports(height:100dvh){#review{--bs:min(100vw,calc(100dvh - 330px));height:100dvh}}
+#review{--bs:min(100vw,calc(100vh - 384px));max-width:none;padding:0;height:100vh;overflow:hidden}
+@supports(height:100dvh){#review{--bs:min(100vw,calc(100dvh - 384px));height:100dvh}}
 #review.on{display:grid;grid-template-columns:var(--bs);grid-template-rows:auto var(--bs) auto 1fr;grid-template-areas:"rhead" "board" "rnav" "rlist";justify-content:center}
 @media (min-aspect-ratio:5/4){
   #review{--bs:min(100vh,calc(100vw - 340px))}
@@ -138,6 +139,8 @@ textarea{font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;width:100%;min-heig
 #rhead{grid-area:rhead;display:grid;grid-template-columns:1fr auto;gap:0 10px;align-items:center;padding:6px 10px}
 #rTitle{font-weight:700;font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #rSub{font-size:15px;color:var(--mute)}
+#rgame{grid-column:1/-1;display:flex;gap:8px;margin-top:6px}
+#rgame button{flex:1;font-size:16px;min-height:48px;padding:6px 10px;white-space:nowrap}
 #rBack{grid-row:1/3;grid-column:2}
 #rbwrap{grid-area:board;position:relative;width:var(--bs);height:var(--bs)}
 #rboard{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);width:100%;height:100%;user-select:none;-webkit-user-select:none;touch-action:pan-y}
@@ -170,6 +173,9 @@ textarea{font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;width:100%;min-heig
     grid-template-areas:"board opp" "board bar" "board foot" "board nav" "board list" "board me"}
 }
 #game.done #gnav{grid-area:nav;display:flex;gap:8px;padding:4px 10px}
+#gnav .pgb{display:none}
+#game.done #gnav .pgb{display:block;flex:0 0 auto;font-size:16px;padding:6px 12px;white-space:nowrap}
+@media (min-aspect-ratio:5/4){#game.done #gnav .pgb{flex:1 1 100%;order:9}}
 #game.done #glist{grid-area:list;display:block;overflow:auto;padding:0 10px 10px;-webkit-overflow-scrolling:touch}
 #game.done #board{touch-action:pan-y}
 #bar .res{flex:1.4;text-align:left;font-size:20px}
@@ -247,6 +253,8 @@ textarea{font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;width:100%;min-heig
 /* backup due: a small dot on the parent button, the status line in orange */
 #openSettings.due::after{content:'';display:inline-block;width:10px;height:10px;border-radius:50%;background:#e8b26b;margin-left:10px;vertical-align:middle}
 .bkst{margin:8px 0;font-size:15px;color:var(--mute)}
+.bigcd{font:800 44px/1.15 system-ui,-apple-system,Roboto,sans-serif;font-variant-numeric:tabular-nums;color:#9fd36a;margin:0 0 10px}
+.cd{font-variant-numeric:tabular-nums;color:#9fd36a}
 .bkst.due{color:#e8b26b}
 
 /* ---- schedule ---- */
@@ -363,6 +371,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
 <section class="screen" id="wait">
   <div class="topnav"><button class="homebtn" data-home>Startseite</button></div>
   <h1 id="waitT">Suche …</h1>
+  <div class="bigcd" id="waitCd" hidden></div>
   <div class="card"><p id="waitS">Warte auf einen Gegner …</p>
   <button class="pri bigbtn" id="waitPause" hidden>Pausieren</button>
   <button class="pri bigbtn" id="waitFinal" hidden>Endergebnis ansehen</button>
@@ -390,6 +399,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
   <div class="mute" id="fiInfo"></div>
   <div class="card fime" id="fiMe"></div>
   <div class="podium" id="fiPod"></div>
+  <div id="fiGamesBox" hidden><h2 style="margin-top:18px">Deine Partien</h2><div id="fiGames"></div></div>
   <div class="row" style="justify-content:space-between;margin-top:18px"><h2>Endstand</h2><button id="fiJump" hidden>Zu meinem Platz</button></div>
   <div class="plist" id="fiList"></div>
   <div class="mute" id="fiMore" style="text-align:center;padding:16px"></div>
@@ -407,7 +417,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
   <div class="pl" id="oppRow"><span id="oppName">…</span><div class="clk" id="oppClk">--:--</div></div>
   <div id="bwrap"><div id="board"></div><div id="lock"></div></div>
   <div class="pl" id="myRow"><span id="myName">…</span><div class="clk" id="myClk">--:--</div></div>
-  <div id="gnav"><button data-n="start" aria-label="Anfang">|◀</button><button data-n="prev" aria-label="Zurück">◀</button><button data-n="next" aria-label="Vor">▶</button><button data-n="end" aria-label="Ende">▶|</button><button class="fav" data-n="fav" aria-label="Lieblingspartie">☆</button><span class="nbr"></span><button class="vb pri" data-n="main">Zur Partie</button><button class="vb" data-n="del">Variante löschen</button></div>
+  <div id="gnav"><button data-n="start" aria-label="Anfang">|◀</button><button data-n="prev" aria-label="Zurück">◀</button><button data-n="next" aria-label="Vor">▶</button><button data-n="end" aria-label="Ende">▶|</button><button class="fav" data-n="fav" aria-label="Lieblingspartie">☆</button><button class="pgb" data-n="prevgame">◀ Vorherige Partie</button><span class="nbr"></span><button class="vb pri" data-n="main">Zur Partie</button><button class="vb" data-n="del">Variante löschen</button></div>
   <div id="bar"></div>
   <div class="gfoot"><div id="rate"></div><div id="coinl"></div><div class="msg" id="gmsg"></div><button id="resignBtn">Aufgeben</button></div>
   <div id="glist"></div>
@@ -421,7 +431,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
 </section>
 
 <section class="screen" id="review">
-  <div id="rhead"><div id="rTitle"></div><div id="rSub"></div><button class="homebtn" id="rBack" data-home>Startseite</button></div>
+  <div id="rhead"><div id="rTitle"></div><div id="rSub"></div><button class="homebtn" id="rBack" data-home>Startseite</button><div id="rgame" hidden><button id="rPrev">◀ Vorherige Partie</button><button id="rNext">Nächste Partie ▶</button></div></div>
   <div id="rbwrap"><div id="rboard"></div></div>
   <div id="rnav"><button data-n="start" aria-label="Anfang">|◀</button><button data-n="prev" aria-label="Zurück">◀</button><button data-n="next" aria-label="Vor">▶</button><button data-n="end" aria-label="Ende">▶|</button><button class="fav" data-n="fav" aria-label="Lieblingspartie">☆</button><span class="nbr"></span><button class="vb pri" data-n="main">Zur Partie</button><button class="vb" data-n="del">Variante löschen</button></div>
   <div id="rlist"></div>
@@ -568,7 +578,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
 {
 const $=id=>document.getElementById(id);
 const API='https://lichess.org';
-const VERSION='2026-12-12.1';   // shown in the parent settings: change it with every upload
+const VERSION='2026-12-13.1';   // shown in the parent settings: change it with every upload
 const store={
   get(k,d){try{const v=localStorage.getItem('bz_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
   set(k,v){try{localStorage.setItem('bz_'+k,JSON.stringify(v))}catch(e){}},
@@ -802,7 +812,7 @@ function renderArenas(){
   homeArenas=list;
   $('arenas').innerHTML=list.length?list.map(t=>{const r=regOf(t.id);return `<div class="card arena${r?' reg':''}" data-a="${esc(t.id)}"><div>
       ${r?`<span class="regtag${r.paused?' p':''}">${r.paused?'Pausiert':'Angemeldet'}</span>`:''}<div><b>${esc(t.fullName)}</b></div>
-      <div class="mute">${esc(t.clock.limit/60)} + ${esc(t.clock.increment)} · ${t.live?'läuft':'Start '+esc(hm(t.startsAt))} · ${esc(t.nbPlayers)} Spieler</div></div>
+      <div class="mute">${esc(t.clock.limit/60)} + ${esc(t.clock.increment)} · ${t.live?'läuft':r&&cdStart(t.id)?cdSpan(t.id):'Start '+esc(hm(t.startsAt))} · ${esc(t.nbPlayers)} Spieler</div></div>
       <button class="pri">${r?'Öffnen':'Ansehen'}</button></div>`}).join('')
     :'<p class="mute">In den nächsten 2 Stunden keine Rapid-Arena – schau in den Turnierplan.</p>';
 }
@@ -829,6 +839,32 @@ let arenaName='',arenaPaused=false,arenaStarted=true,arenaStartsAt=0,arenaWaitOn
 // Before the start he stays registered whatever he does (Startseite, other app, screen off):
 // for an arena that has not begun, Lichess treats "withdraw" as leaving it for good.
 const arenaLive=()=>arenaStarted||(arenaStartsAt>0&&Date.now()>arenaStartsAt+3000);
+// countdown to the start of an arena he is registered for (start time from Lichess' secondsToStart,
+// so a wrong tablet clock does not matter); 0 = no countdown (started, unknown or not registered)
+function cdStart(id){
+  if(id===arenaId)return !arenaStarted&&arenaStartsAt>0?arenaStartsAt:0;
+  const R=REG[id];return R&&R.me&&!R.started&&!R.finished&&R.startsAt>0?R.startsAt:0;
+}
+const cdText=ms=>ms>0?'Start in '+dur(Math.ceil(ms/1000)*1000):'läuft';   // rounded up: never "0:00" before the start
+const cdSpan=id=>`<b class="cd" data-cd="${esc(id)}">${esc(cdText(cdStart(id)-Date.now()))}</b>`;
+let cdZero=null,cdZeroAt=0,cdWasLive=null;
+function waitCdRender(now){
+  const el=$('waitCd'),s=arenaId&&arenaWaitOn?cdStart(arenaId):0;
+  const t=s&&s>now?cdText(s-now):arenaId&&arenaWaitOn&&cdZero===arenaId&&now-cdZeroAt<8000?'Die Arena hat begonnen':'';
+  el.textContent=t;el.hidden=!t;
+}
+// every second: the countdowns on screen; at zero the arena screen switches over without a reload
+setInterval(()=>{
+  const now=Date.now();
+  document.querySelectorAll('[data-cd]').forEach(el=>{const s=cdStart(el.dataset.cd);el.textContent=cdText(s?s-now:0)});
+  if(arenaId){
+    if(!arenaStarted&&arenaStartsAt>0&&now>=arenaStartsAt&&cdZero!==arenaId){cdZero=arenaId;cdZeroAt=now;syncArena()}   // Lichess confirms the start
+    const live=arenaLive();
+    if(cdWasLive===false&&live){renderArenaState();keepAwake();P.last=0}   // pairing as usual from here
+    cdWasLive=live;
+  }else cdWasLive=null;
+  waitCdRender(now);
+},1000);
 // only one arena at a time: a running one he is active in is paused before switching
 // (one that has not started keeps his registration)
 function pauseOther(id){if(arenaId&&arenaId!==id&&!arenaPaused&&arenaLive()){const old=arenaId;regSet(old,{withdraw:true});withdrawCall(old).catch(()=>{})}}
@@ -864,7 +900,7 @@ function showArenaWait(name){
   $('waitStand').hidden=false;standShow($('waitStand'),arenaId);
   renderArenaState();keepAwake();
 }
-function hideWaitStand(){arenaWaitOn=false;$('waitStand').hidden=true;$('waitPause').hidden=true;$('waitFinal').hidden=true;$('waitCancel').classList.remove('small')}
+function hideWaitStand(){arenaWaitOn=false;$('waitCd').hidden=true;$('waitStand').hidden=true;$('waitPause').hidden=true;$('waitFinal').hidden=true;$('waitCancel').classList.remove('small')}
 // state text + Pausieren / Nächste Partie on the arena screen (no pausing before the start)
 function renderArenaState(){
   const live=arenaLive(),on=arenaWaitOn&&!!arenaId;
@@ -872,6 +908,7 @@ function renderArenaState(){
     :!live?'<b>Angemeldet</b> – die Arena hat noch nicht begonnen. Du bleibst angemeldet, auch auf der Startseite. Sei zum Start hier, dann geht es von selbst los.'
     :'Suche Gegner …';
   if(on)$('waitS').innerHTML=t;
+  waitCdRender(Date.now());
   const b=$('waitPause');
   b.hidden=!on||(!live&&!arenaPaused);
   b.textContent=arenaPaused?'Nächste Partie':'Pausieren';
@@ -997,7 +1034,8 @@ const dur=ms=>{const s=Math.max(0,Math.round(ms/1000)),h=Math.floor(s/3600),m=Ma
   return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(ss).padStart(2,'0')};
 function standClock(){
   document.querySelectorAll('.sclk').forEach(c=>{
-    c.textContent=S.finished?'Arena beendet':S.start?'Beginnt in '+dur(S.start-Date.now()):S.end?'Noch '+dur(S.end-Date.now()):'';
+    const st=(S.id&&cdStart(S.id))||S.start;   // the same start time as the big countdown
+    c.textContent=S.finished?'Arena beendet':st&&st>Date.now()?'Beginnt in '+dur(Math.ceil((st-Date.now())/1000)*1000):S.end?'Noch '+dur(S.end-Date.now()):'';
   });
 }
 setInterval(standClock,1000);
@@ -1035,7 +1073,7 @@ function renderPlan(){
   const item=t=>{
     const ok=PLAYABLE(t),ten=ok&&t.clock.limit===600&&t.clock.increment===0,r=regOf(t.id);
     if(only&&!ok)return '';
-    const chip=r?`<span class="regtag${r.paused?' p':''}">${r.paused?'Pausiert':'Angemeldet'}</span>`
+    const chip=r?`<span class="regtag${r.paused?' p':''}">${r.paused?'Pausiert':'Angemeldet'}${!t.live&&cdStart(t.id)?' · '+cdSpan(t.id):''}</span>`
       :t.live?`<span class="chip live">läuft · noch ${minText(Math.max(1,Math.round((t.finishesAt-Date.now())/6e4)))}</span>`:'';
     return `<div class="pit${ten?' ten':''}${ok?'':' off'}${r?' reg':''}" data-t="${esc(t.id)}">
       <div class="tm">${esc(hm(t.startsAt))}</div>
@@ -2114,9 +2152,7 @@ function gResult(g,col){
   const why=g.status==='timeout'?(won?'Gegner ist weg':'Partie verlassen'):(REASON[g.status]||'');
   return [res+(why&&g.status!=='draw'?' – '+why:''),!g.winner?'draw':won?'win':'loss'];
 }
-function renderRecent(){
-  updCoinTotal();
-  const rows=recentData.map(g=>{
+function gameRow(g){
     const col=gColor(g);if(!col)return '';
     const op=g.players[col==='white'?'black':'white']||{},mine=g.players[col]||{};
     const opn=op.user?op.user.name:op.aiLevel?'Computer Stufe '+op.aiLevel:'?';
@@ -2127,10 +2163,14 @@ function renderRecent(){
       <div class="rr ${cls}">${esc(res)}</div>
       <div class="r2">${esc(dt(g.lastMoveAt||g.createdAt))} · ${esc(tc)}${g.arenaTour?' · Arena':''}${g.rated===false?' · ungewertet':''}</div>
       <div class="rd">${typeof d==='number'?(d>0?'+'+d:d<0?'−'+(-d):'±0'):''}${ce&&ce.n>0?` · <span class="coin"></span> +${ce.n}`:''}</div></div>`;
-  }).join('');
-  $('recent').innerHTML=rows||'<p class="mute">Noch keine Partien.</p>';
 }
-$('recent').addEventListener('click',e=>{const r=e.target.closest('[data-g]');if(!r)return;const g=recentData.find(x=>x.id===r.dataset.g);if(g)openReview(g)});
+function renderRecent(){
+  updCoinTotal();
+  $('recent').innerHTML=recentData.map(gameRow).join('')||'<p class="mute">Noch keine Partien.</p>';
+}
+$('recent').addEventListener('click',e=>{const r=e.target.closest('[data-g]');if(!r)return;
+  const list=recentData.slice(),i=list.findIndex(x=>x.id===r.dataset.g);
+  if(i>=0)openReview(list[i],{src:'recent',list,i,more:true})});
 
 /* ---------- greeting ---------- */
 function setHello(){$('hello').textContent='Hallo '+(cfg.name||'Theo')+'!'}
@@ -2253,15 +2293,19 @@ $('favs').addEventListener('click',async e=>{
   const u=e.target.closest('[data-unfav]');
   if(u){FAV=FAV.filter(f=>f.id!==u.dataset.unfav);store.set('favs',FAV);renderFavs();renderRecent();return}
   const r=e.target.closest('[data-f]');if(!r)return;
-  const id=r.dataset.f;let g=FAVG[id]||recentData.find(x=>x.id===id);
-  if(!g){
-    msg('favMsg','Partie wird geladen …');
-    try{const res=await api('/game/export/'+encodeURIComponent(id)+'?clocks=true',{headers:{Accept:'application/json'}});if(!res.ok)throw 0;g=await res.json();FAVG[id]=g;favRefresh([g]);renderFavs()}
-    catch(err){msg('favMsg','Partie konnte nicht geladen werden.',true);return}
-    msg('favMsg','');
-  }
-  if(onScreen('home'))openReview(g);
+  const id=r.dataset.f;let g;
+  if(!FAVG[id]&&!recentData.some(x=>x.id===id))msg('favMsg','Partie wird geladen …');
+  try{g=await favGame(id)}catch(err){msg('favMsg','Partie konnte nicht geladen werden.',true);return}
+  msg('favMsg','');
+  const list=favIds(),i=list.indexOf(id);
+  if(onScreen('home'))openReview(g,{src:'fav',list,i:Math.max(0,i)});
 });
+const favIds=()=>FAV.slice().sort((a,b)=>b.at-a.at).map(f=>f.id);   // same order as the list: newest first
+async function favGame(id){
+  let g=FAVG[id]||recentData.find(x=>x.id===id);if(g)return g;
+  const res=await api('/game/export/'+encodeURIComponent(id)+'?clocks=true',{headers:{Accept:'application/json'}});if(!res.ok)throw new Error('export');
+  g=await res.json();FAVG[id]=g;favRefresh([g]);if(onScreen('home'))renderFavs();return g;
+}
 $('favReset').onclick=()=>{msg('favResetMsg','');$('favResetM').classList.add('on')};
 $('favResetNo').onclick=()=>$('favResetM').classList.remove('on');
 $('favResetM').addEventListener('click',e=>{if(e.target.id==='favResetM')$('favResetM').classList.remove('on')});
@@ -2331,6 +2375,7 @@ async function openFinal(id){
     rank:(it&&it.player&&it.player.rank)||0,score:it&&it.player?it.player.score:null,jumping:false});
   $('fiName').textContent=FI.name;$('fiInfo').textContent='';$('fiMe').innerHTML='<p class="mute">Lade …</p>';
   $('fiPod').innerHTML='';$('fiList').innerHTML='';$('fiMore').textContent='Lade …';$('fiJump').hidden=true;
+  FI.games=[];$('fiGames').innerHTML='';$('fiGamesBox').hidden=true;
   show('final');window.scrollTo(0,0);
   try{
     const t=await (await api('/api/tournament/'+id)).json();
@@ -2349,6 +2394,8 @@ async function openFinal(id){
     $('fiMe').innerHTML='<p class="mute">Das Endergebnis konnte nicht geladen werden.</p>';$('fiMore').textContent='';
   }
 }
+$('fiGames').addEventListener('click',e=>{const r=e.target.closest('[data-g]');if(!r)return;
+  const list=FI.games.slice(),i=list.findIndex(x=>x.id===r.dataset.g);if(i>=0)openReview(list[i],{src:'arena',list,i})});
 function podHtml(pod){
   const cell=r=>{const p=pod.find(x=>x.rank===r);if(!p)return '<div></div>';
     return `<div class="pod p${r}${p.name.toLowerCase()===me?' me':''}"><div class="pm">${r}</div><div class="pn">${p.title?esc(p.title)+' ':''}${esc(p.name)}</div>`+
@@ -2374,8 +2421,12 @@ async function fiMine(t){
     const pg=Math.ceil(rank/10),st=pg===1?t.standing:(await (await api(`/api/tournament/${id}?page=${pg}`)).json()).standing;
     mine=((st&&st.players)||[]).find(p=>p.name.toLowerCase()===me)||null;
   }catch(e){}
-  try{games=ndjson(await (await api(`/api/tournament/${id}/games?player=${encodeURIComponent(myName)}&moves=false&tags=false`,{headers:{Accept:'application/x-ndjson'}})).text())}catch(e){}
+  try{games=ndjson(await (await api(`/api/tournament/${id}/games?player=${encodeURIComponent(myName)}&moves=true&clocks=true&tags=false`,{headers:{Accept:'application/x-ndjson'}})).text())}catch(e){}
   if(FI.id!==id)return;
+  if(games){   // his games in this arena, newest first; a tap opens the analysis
+    FI.games=games.filter(g=>g.status!=='aborted'&&g.status!=='noStart'&&gColor(g)).sort((a,b)=>b.createdAt-a.createdAt);
+    $('fiGames').innerHTML=FI.games.map(gameRow).join('');$('fiGamesBox').hidden=!FI.games.length;
+  }
   const score=mine?mine.score:FI.score;
   let h=`<div class="fbig">Platz ${esc(rank)} von ${esc(FI.nb)}${typeof score==='number'?` <span class="fp">· ${esc(nWord(score,'Punkt','Punkte'))}</span>`:''}</div>`;
   if(games){
@@ -2538,7 +2589,9 @@ function rpMark(R,L,nav){
 // buttons |◀ ◀ ▶ ▶| (+ Zur Partie / Variante löschen), tap on a move, swipe = step;
 // tap a piece and a square = play a move (both colours, only legal moves, promotion choice)
 function rpBind(boardEl,navEl,listEl,getR,redraw){
-  navEl.addEventListener('click',e=>{const n=e.target.closest('[data-n]'),R=getR();if(!n||!R)return;
+  navEl.addEventListener('click',e=>{const n=e.target.closest('[data-n]'),R=getR();
+    if(n&&n.dataset.n==='prevgame'){prevFromBoard(n);return}
+    if(!n||!R)return;
     if(n.dataset.n==='fav'){toggleFav(R.g);redraw();return}
     const del=n.dataset.n==='del';rpNav(R,n.dataset.n);redraw(del)});
   listEl.addEventListener('click',e=>{const R=getR();if(!R)return;
@@ -2564,12 +2617,61 @@ function rpBind(boardEl,navEl,listEl,getR,redraw){
     redraw(rpMove(R,cand[0]));
   });
 }
-function openReview(g){
+// RVL: the list the review was opened from, newest first ("Vorherige" = older = i+1):
+// {src: recent|fav|arena, list: games (fav: ids), i, more: older games can still be loaded, busy}
+let RVL=null;
+function openReview(g,ctx){
+  RVL=ctx||null;if(RVL)RVL.busy=false;
   RV=rpBuild(g);const col=RV.col;
   const op=g.players[col==='white'?'black':'white']||{},mine=g.players[col]||{},d=mine.ratingDiff,ce=coinEntry('g:'+g.id);
   $('rTitle').textContent='gegen '+(op.user?op.user.name:op.aiLevel?'Computer Stufe '+op.aiLevel:'?')+(op.rating?' ('+op.rating+')':'');
   $('rSub').innerHTML=esc(gResult(g,col)[0])+(typeof d==='number'?' · '+(d>0?'+'+d:d<0?'−'+(-d):'±0'):'')+(ce&&ce.n>0?` · <span class="coin"></span> +${ce.n}`:'')+` · ${col==='white'?'Weiß':'Schwarz'}`;
-  show('review');rvRender(true);
+  show('review');rvRender(true);rvGameBtns();
+}
+function rvGameBtns(){
+  const L=RVL;$('rgame').hidden=!L;if(!L)return;
+  $('rNext').disabled=L.busy||L.i<=0;
+  $('rPrev').disabled=L.busy||(L.i>=L.list.length-1&&!(L.src==='recent'&&L.more));
+  $('rPrev').textContent=L.busy?'Lade …':'◀ Vorherige Partie';
+}
+const hasVars=R=>!!R&&R.vars.some(v=>v.uci.length);
+async function rvGo(d){
+  const L=RVL;if(!L||L.busy)return;
+  const i=L.i+d;if(i<0)return;
+  if(hasVars(RV)&&!confirm('Varianten verwerfen?'))return;
+  L.busy=true;rvGameBtns();
+  let g=null;
+  try{
+    if(i>=L.list.length&&L.src==='recent'&&L.more)await loadOlder(L);
+    if(i<L.list.length)g=typeof L.list[i]==='string'?await favGame(L.list[i]):L.list[i];
+  }catch(e){toast(L.src==='recent'?'Ältere Partien konnten nicht geladen werden.':'Partie konnte nicht geladen werden.')}
+  L.busy=false;
+  if(RVL!==L||!onScreen('review'))return;
+  if(!g){rvGameBtns();return}
+  L.i=i;openReview(g,L);   // opens at the final position; side lines of the last game are gone
+}
+// "Letzte Partien" past the oldest loaded game: the next 10 older ones from Lichess
+async function loadOlder(L){
+  const last=L.list[L.list.length-1],until=last&&last.createdAt?last.createdAt-1:Date.now();
+  const r=await api(`/api/games/user/${encodeURIComponent(myName)}?max=10&until=${until}&clocks=true&pgnInJson=true&moves=true`,{headers:{Accept:'application/x-ndjson'}});
+  const gs=ndjson(await r.text()).filter(g=>g.id&&!L.list.some(x=>x.id===g.id));
+  L.list.push(...gs);if(!gs.length)L.more=false;
+}
+$('rPrev').onclick=()=>rvGo(1);
+$('rNext').onclick=()=>rvGo(-1);
+// finished board right after a game: "Vorherige Partie" = his game before this one (from "Letzte Partien")
+async function prevFromBoard(btn){
+  if(!G||!G.ended)return;
+  const id=G.id;btn.disabled=true;btn.textContent='Lade …';
+  await loadRecent(true);
+  btn.disabled=false;btn.textContent='◀ Vorherige Partie';
+  if(!G||G.id!==id||!onScreen('game'))return;
+  const list=recentData.slice();let i=list.findIndex(x=>x.id===id);
+  i=i>=0?i+1:0;   // not listed yet: his newest listed game is the one before
+  if(i>=list.length){toast('Keine frühere Partie gefunden.');return}
+  if(hasVars(G.rp)&&!confirm('Varianten verwerfen?'))return;
+  G=null;modal('coinM',false);keepAwake();
+  openReview(list[i],{src:'recent',list,i,more:true});
 }
 function rvRender(list){
   if(list)$('rlist').innerHTML=rpListHtml(RV);
