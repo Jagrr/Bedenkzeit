@@ -296,6 +296,7 @@ textarea{font:14px/1.4 ui-monospace,Menlo,Consolas,monospace;width:100%;min-heig
 #pauseNote[hidden]{display:none}
 select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#161514;color:var(--ink)}
 .diag{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:14px 0 0;font-size:15px}
+.dlog{max-height:300px;overflow:auto;margin:10px 0;padding:8px 10px;background:rgba(0,0,0,.25);border-radius:8px;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .diag dt{color:var(--mute)}.diag dd{margin:0;overflow-wrap:anywhere}
 
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;padding:16px;z-index:9}
@@ -525,6 +526,12 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
     </select>
     <dl class="diag" id="diag"></dl>
   </div>
+  <div class="card">
+    <b>Diagnose</b>
+    <div class="mute" style="font-size:15px;margin-top:4px">Die letzten 50 Brett-Ereignisse: Zeit, Quelle, Partie, Halbzug, Abweichung von Lichess, was die App getan hat.</div>
+    <pre class="dlog" id="dlogOut"></pre>
+    <button id="dlogCopy" style="width:100%">Protokoll kopieren</button><div class="msg" id="dlogMsg"></div>
+  </div>
   <div class="card"><button class="warn" id="unlink" style="width:100%">Lichess-Konto trennen</button></div>
 </section>
 <div id="pauseNote" hidden>Kurze Pause …</div>
@@ -578,7 +585,7 @@ select{font:inherit;width:100%;min-height:48px;padding:10px 12px;border-radius:1
 {
 const $=id=>document.getElementById(id);
 const API='https://lichess.org';
-const VERSION='2026-12-13.1';   // shown in the parent settings: change it with every upload
+const VERSION='2026-12-14.1';   // shown in the parent settings: change it with every upload
 const store={
   get(k,d){try{const v=localStorage.getItem('bz_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
   set(k,v){try{localStorage.setItem('bz_'+k,JSON.stringify(v))}catch(e){}},
@@ -602,6 +609,14 @@ async function httpErr(r){const e=new Error(await errText(r));e.status=r.status;
 const NET={mode:store.get('netMode','auto'),pauseUntil:0,
   ev:{on:false,openAt:0,byteAt:0,lineAt:0,last:''},game:{on:false,openAt:0,byteAt:0,lineAt:0,last:''},seek:{on:false,openAt:0,byteAt:0,lineAt:0,last:''},
   poll:{at:0,okAt:0,every:0}};
+// Diagnose log for the parent settings: the last 50 board updates (no token, no names).
+const DLOG=store.get('dlog',[]);
+function dlog(src,ply,mm,a){
+  DLOG.push({t:Date.now(),src,id:G?G.id:'',ply,mm:!!mm,a});
+  if(DLOG.length>50)DLOG.splice(0,DLOG.length-50);
+  clearTimeout(dlog.t);dlog.t=setTimeout(()=>store.set('dlog',DLOG),800);
+}
+const dlogText=()=>DLOG.map(e=>`${new Date(e.t).toLocaleTimeString('de-AT')}  ${e.src}  ${e.id||'-'}  Halbzug ${e.ply}  Abweichung: ${e.mm?'JA':'nein'}  ${e.a}`).join('\n');
 // Lichess: after a 429, wait a full minute before calling the API again.
 function setPause(){NET.pauseUntil=Date.now()+61000;$('pauseNote').hidden=false}
 setInterval(()=>{if(NET.pauseUntil&&Date.now()>=NET.pauseUntil){NET.pauseUntil=0;$('pauseNote').hidden=true}},1000);
@@ -1188,15 +1203,30 @@ function fenBoard(f){
   return b;
 }
 const fx=c=>c.charCodeAt(0)-97, ry=c=>+c-1;
+const sameSide=(p,q)=>(p===p.toUpperCase())===(q===q.toUpperCase());
+// Castling comes in two notations: king two squares (e1g1) or "king takes own rook" (e1h1).
+// Lichess uses the second one in games that start from a set position (thematic arenas).
 function applyUci(b,m){
-  const x1=fx(m[0]),y1=ry(m[1]),x2=fx(m[2]),y2=ry(m[3]),p=b[y1][x1];if(!p)return;
-  const t=p.toLowerCase();
-  if(t==='k'&&Math.abs(x2-x1)===2){const rf=x2>x1?7:0,rt=x2>x1?5:3;b[y1][rt]=b[y1][rf];b[y1][rf]=null}
-  if(t==='p'&&x1!==x2&&!b[y2][x2])b[y1][x2]=null;
+  const x1=fx(m[0]),y1=ry(m[1]),x2=fx(m[2]),y2=ry(m[3]),p=b[y1]&&b[y1][x1];if(!p)return false;
+  const t=p.toLowerCase(),q=b[y2][x2];
+  if(t==='k'&&y1===y2&&q&&q.toLowerCase()==='r'&&sameSide(p,q)){
+    const ks=x2>x1;b[y1][x1]=null;b[y2][x2]=null;b[y1][ks?6:2]=p;b[y1][ks?5:3]=q;return true;
+  }
+  if(t==='k'&&y1===y2&&Math.abs(x2-x1)===2){const rf=x2>x1?7:0,rt=x2>x1?5:3;b[y1][rt]=b[y1][rf];b[y1][rf]=null}
+  if(t==='p'&&x1!==x2&&!q)b[y1][x2]=null;
   b[y2][x2]=m[4]?(p===p.toUpperCase()?m[4].toUpperCase():m[4]):p;b[y1][x1]=null;
+  return true;
 }
+// "king takes own rook" (e1h1) → the usual notation (e1g1); every other move stays as it is
+function normMv(b,m){
+  const p=pieceAt(b,m.slice(0,2)),q=pieceAt(b,m.slice(2,4));
+  if(p&&q&&p.toLowerCase()==='k'&&q.toLowerCase()==='r'&&sameSide(p,q)&&m[1]===m[3])return m[0]+m[1]+(fx(m[2])>fx(m[0])?'g':'c')+m[3];
+  return m;
+}
+// same move? (castling may be written either way)
+const canonMv=m=>m&&/^e[18][a-h][18]/.test(m)&&m[1]===m[3]&&'ah'.includes(m[2])?m.slice(0,2)+(m[2]==='h'?'g':'c')+m.slice(3):m;
 const sqName=(x,y)=>'abcdefgh'[x]+(y+1);
-const pieceAt=(b,n)=>b[ry(n[1])][fx(n[0])];
+const pieceAt=(b,n)=>(b[ry(n[1])]||[])[fx(n[0])];
 // Position = base board (G.fen, who moves first, its ply number) + G.moves (UCI) played from it.
 // The stream gives the start position + all moves; polling gives only the current board,
 // which then becomes the base with no moves on top. Both feed the same afterUpdate().
@@ -1224,6 +1254,7 @@ function openGame(id,polled){
   modal('drawM',false);modal('resignM',false);modal('promoM',false);modal('pinM',false);modal('coinM',false);msg('gmsg','');
   $('game').classList.remove('done');$('glist').innerHTML='';show('game');
   if(slipped)toast('Neue Partie gestartet');
+  dlog('App',0,false,'Partie geöffnet');
   if(polled)onPoll(polled);else render();
   connectGame(id);P.last=0;keepAwake();
 }
@@ -1246,6 +1277,23 @@ function connectGame(id){
     });
 }
 const fenPly=f=>(f.length>=6?(+f[5]-1)*2:0)+(f[1]==='b'?1:0);
+// The stream's complete move list, replayed from the start position with the rules (no engine):
+// every move must be legal there. Gives the moves in the usual notation and the first one that is not.
+// Moves already checked are remembered (only while the new list starts with exactly the same moves).
+function checkMoves(mv){
+  let ck=G.ck,k=0;
+  if(ck&&ck.raw.length<=mv.length){while(k<ck.raw.length&&ck.raw[k]===mv[k])k++;if(k<ck.raw.length)ck=null}else ck=null;
+  if(!ck){ck={raw:[],out:[],pos:{b:fenBoard(G.initFen),w:G.initWhite,cr:G.initCr,ep:G.initEp}};k=0}
+  let pos=ck.pos;const out=ck.out.slice();
+  for(let i=k;i<mv.length;i++){
+    const m=normMv(pos.b,mv[i]);let ok=false;
+    try{ok=legal(pos).includes(m)}catch(e){}
+    if(!ok){G.ck={raw:mv.slice(0,i),out:out.slice(),pos};return {moves:out,bad:i,raw:mv[i]}}
+    out.push(m);pos=play(pos,m);
+  }
+  G.ck={raw:mv.slice(),out,pos};
+  return {moves:out.slice(),bad:-1};
+}
 function onGameLine(id,l){
   if(!G||G.id!==id)return;
   if(l.type==='gameFull'){
@@ -1262,17 +1310,32 @@ function onGameLine(id,l){
   else if(l.type==='opponentGone'){G.gone=l.gone?Date.now()+(l.claimWinInSeconds||0)*1000:null;render()}
 }
 // from the game stream: exact move list and both clocks
+// The position is always rebuilt from scratch: start position + the COMPLETE move list.
 function onState(s){
-  const mv=s.moves?s.moves.split(' '):[], prev=curPly(), ply=G.initPly+mv.length;
+  const raw=s.moves?s.moves.split(' '):[], prev=curPly(), ply=G.initPly+raw.length, src=streamName();
   G.streamAt=Date.now();
-  if(s.status==='started'&&G.inited&&ply<prev)return;   // older than what polling already showed
+  if(s.status==='started'&&G.inited&&ply<prev&&!G.distrust){dlog(src,ply,false,'älterer Stand – ignoriert');return}   // older than what is shown
   if(ply>prev||!G.inited)G.streamStale=false;           // the stream brought the news first: it works
-  G.fen=G.initFen;G.whiteFirst=G.initWhite;G.basePly=G.initPly;G.lastMove=null;G.moves=mv;
   G.wtime=s.wtime;G.btime=s.btime;G.stamp=Date.now();G.oppUnknown=false;G.inited=true;
   const oppDraw=G.color==='white'?s.bdraw:s.wdraw;
   modal('drawM',!!oppDraw&&s.status==='started');
+  if(G.distrust){   // after a problem: the board comes from Lichess's own position (polling) until the game ends
+    G.streamPly=ply;G.streamStale=true;dlog(src,ply,false,'nur Uhren und Status – Stellung kommt aus der Abfrage');
+    afterUpdate(s.status,s.winner);if(G.resync&&!G.ended)msg('gmsg','Stellung wird neu geladen …');return;
+  }
+  const c=checkMoves(raw);
+  G.fen=G.initFen;G.whiteFirst=G.initWhite;G.basePly=G.initPly;G.lastMove=null;G.moves=c.moves;
+  if(c.bad>=0){
+    // don't guess: show the last position that is certainly right, block taps, and fetch Lichess's own board
+    G.distrust=true;G.resync=!G.ended&&s.status==='started';G.streamPly=ply;G.streamStale=true;P.last=0;
+    dlog(src,G.initPly+c.bad+1,true,'Zug '+c.raw+' passt nicht – Stellung wird neu geladen');
+    afterUpdate(s.status,s.winner);if(G.resync)msg('gmsg','Stellung wird neu geladen …');return;
+  }
+  dlog(src,ply,false,'Stand übernommen'+(raw.some((m,i)=>m!==c.moves[i])?' (Rochade in Lichess-Schreibweise)':''));
   afterUpdate(s.status,s.winner);
 }
+const streamName=()=>NET.mode==='fetch'?'fetch-Stream':'XHR-Stream';
+const lastShown=()=>G.moves.length?G.moves[G.moves.length-1]:G.lastMove;
 // from GET /api/account/playing: current board, whose turn, his own clock
 function onPoll(g){
   if(!G.white){
@@ -1284,17 +1347,24 @@ function onPoll(g){
   const f=String(g.fen||'').split(' '),board=f[0];
   const wtm=f[1]?f[1]==='w':g.isMyTurn===(g.color==='white');
   const myMs=(g.secondsLeft||0)*1000;
-  if(G.inited&&board===boardFen(boardNow())){        // nothing new on the board
+  if(G.inited&&board===boardFen(boardNow())){        // nothing new on the board: the app agrees with Lichess
+    if(G.resync){G.resync=false;dlog('Abfrage',curPly(),false,'Stellung bestätigt');afterUpdate('started')}
     if(pollActive()&&(!G.streamOk||G.streamStale)){setMyClock(myMs);tick()}
     return;
   }
+  // same last move as shown, but another board: the app is wrong – Lichess's board wins
+  const sameLast=G.inited&&!!g.lastMove&&!!lastShown()&&canonMv(g.lastMove)===canonMv(lastShown());
   let ply;
-  if(f.length>=6)ply=fenPly(f);
+  if(sameLast)ply=curPly();
+  else if(f.length>=6)ply=fenPly(f);
+  else if(G.resync&&G.streamPly&&(G.streamPly%2===0)===wtm)ply=G.streamPly;   // the stream told us how many moves
   else if(!G.inited)ply=estimatePly(board,wtm);
   else{ply=curPly()+1;if((ply%2===0)!==wtm)ply++}     // his move + the reply can both land between two polls
-  if(G.inited&&ply<=curPly())return;
+  if(G.inited&&!sameLast&&ply<=curPly())return;
+  if(sameLast){G.distrust=true;dlog('Abfrage',ply,true,'Stellung wich ab – Lichess-Stellung übernommen')}
+  else dlog('Abfrage',ply,false,G.resync?'Lichess-Stellung übernommen':'neue Stellung übernommen');
   if(G.inited&&G.streamOk)G.streamStale=true;          // polling saw it first: the stream is not delivering
-  G.fen=board;G.whiteFirst=wtm;G.basePly=ply;G.moves=[];G.lastMove=g.lastMove||null;
+  G.fen=board;G.whiteFirst=wtm;G.basePly=ply;G.moves=[];G.lastMove=g.lastMove||null;G.resync=false;
   setMyClock(myMs);G.oppUnknown=true;G.inited=true;
   afterUpdate('started');
 }
@@ -1313,7 +1383,7 @@ function afterUpdate(status,winner){
   lostCheck();
   if(G.pending&&!myTurn()){G.pending=null;G.sending=false}
   const ply=curPly();
-  if(status==='started'&&myTurn()&&ply!==G.lockedPly){
+  if(status==='started'&&myTurn()&&ply!==G.lockedPly&&!G.resync){
     G.lockedPly=ply;G.sel=null;G.pending=null;G.sending=false;
     const moveNo=Math.floor(ply/2)+1, myMs=G.color==='white'?G.wtime:G.btime;
     if(ply>0&&moveNo>=cfg.from&&cfg.pause>0&&myMs>cfg.off*1000){
@@ -1322,6 +1392,7 @@ function afterUpdate(status,winner){
     }else G.lockUntil=0;
   }
   if(status!=='started'&&!G.ended){
+    dlog('App',ply,false,'Partie beendet ('+status+')');G.resync=false;
     G.endedAt=Date.now();startRating(G,status);startFinish(G,status);
     $('glist').innerHTML='<p class="mute">Züge werden geladen …</p>';
     if(G.tour&&!G.tourDone)arenaAutoPause(G.tour);   // an arena that is already over needs no pause
@@ -1337,7 +1408,9 @@ const onScreen=id=>$(id).classList.contains('on');
 // Lichess sends a keep-alive newline every few seconds: no bytes for 20 s = not working
 const evHealthy=()=>NET.ev.on&&NET.ev.got&&Date.now()-NET.ev.byteAt<20000;
 function pollEvery(){
-  if(!token||!me||NET.mode==='fetch'||NET.mode==='xhr')return 0;
+  if(!token||!me)return 0;
+  if(G&&!G.ended&&(G.resync||G.distrust))return 1500;   // Lichess's own board carries the game
+  if(NET.mode==='fetch'||NET.mode==='xhr')return 0;
   if(G&&!G.ended)return NET.mode==='poll'||!G.streamOk||G.streamStale?1500:5000;
   if(G&&G.ended&&G.tour&&Date.now()-(G.endedAt||0)<30000)return 2500;
   const pausedHere=arenaId&&arenaPaused;   // paused in an arena: no new games are coming
@@ -1490,7 +1563,7 @@ setInterval(tick,200);
 
 $('board').addEventListener('click',e=>{
   const sq=e.target.closest('.sq');
-  if(!sq||!G||G.status!=='started'||!myTurn()||G.pending||isLocked())return;
+  if(!sq||!G||G.status!=='started'||G.resync||!myTurn()||G.pending||isLocked())return;
   const n=sq.dataset.s,b=boardNow(),p=pieceAt(b,n);
   const own=p&&((p===p.toUpperCase())===(G.color==='white'));
   if(own){G.sel=G.sel===n?null:n;render();return}
@@ -1691,7 +1764,8 @@ function pzBuild(p){
   const sans=p.game.pgn.split(/\s+/).filter(s=>s&&!/^\d+\.+$/.test(s));
   const n=Math.min(sans.length,(p.puzzle.initialPly??sans.length-1)+1);
   for(let i=0;i<n;i++){const u=sanToUci(pos,sans[i]);if(!u)throw new Error('PGN');before=pos;pos=play(pos,u);setup=u}
-  return {id:p.puzzle.id,sol:p.puzzle.solution.slice(),step:0,before,setup,pos,color:pos.w?'white':'black',show:null,mark:null,last:null,skipped:false};
+  const sol=[];let q=pos;for(const m of p.puzzle.solution){const u=normMv(q.b,m);sol.push(u);q=play(q,u)}
+  return {id:p.puzzle.id,sol,step:0,before,setup,pos,color:pos.w?'white':'black',show:null,mark:null,last:null,skipped:false};
 }
 const pzLater=(ms,f)=>{const r=PZ.run;setTimeout(()=>{if(PZ.run===r&&onScreen('puz'))f()},ms)};
 const pzLocked=()=>PZ.phase==='play'&&Date.now()<PZ.lockUntil;
@@ -2765,12 +2839,21 @@ function activeMode(){
 }
 function renderDiag(){
   const conn=st=>!st.on?'nicht verbunden':!st.got?'verbunden, aber keine Daten ✗':Date.now()-st.byteAt>20000?'verbunden, Daten stocken ✗':'verbunden, Daten kommen an ✓';
-  const s=(st,label)=>`<dt>${label}</dt><dd>${conn(st)}${st.on&&st.openAt?' · seit '+clock(st.openAt):''}<br>letzte Daten:${clock(st.byteAt)}${ago(st.byteAt)}<br>letztes Ereignis: ${clock(st.lineAt)}${st.last?' '+esc(st.last):''}</dd>`;
+  const s=(st,label)=>`<dt>${label}</dt><dd>${conn(st)}${st.on&&st.openAt?' · seit '+clock(st.openAt):''}<br>letzte Daten: ${clock(st.byteAt)}${ago(st.byteAt)}<br>letztes Ereignis: ${clock(st.lineAt)}${st.last?' '+esc(st.last):''}</dd>`;
   $('diag').innerHTML=`<dt>Aktiv</dt><dd>${esc(activeMode())}</dd>`+s(NET.ev,'Ereignis-Stream')+s(NET.game,'Partie-Stream')+
     `<dt>Abfragen</dt><dd>${NET.poll.every?'aktiv':'aus'} · letzte: ${clock(NET.poll.okAt)}${ago(NET.poll.okAt)}</dd>`+
     (NET.pauseUntil?`<dt>Pause</dt><dd>bis ${clock(NET.pauseUntil)} (zu viele Anfragen)</dd>`:'')+
+    (G&&!G.ended?`<dt>Partie</dt><dd>${esc(G.id)} · Halbzug ${curPly()} · Stellung aus ${G.distrust?'der Abfrage (Lichess-Stellung)':'der Zugliste'}${G.resync?' · wird neu geladen':''}</dd>`:'')+
     `<dt>Browser</dt><dd>${esc(navigator.userAgent)}</dd>`;
+  const t=dlogText()||'Noch keine Einträge.';
+  if($('dlogOut').textContent!==t){const el=$('dlogOut'),end=el.scrollTop+el.clientHeight>=el.scrollHeight-4;el.textContent=t;if(end)el.scrollTop=el.scrollHeight}
 }
+$('dlogCopy').onclick=async()=>{
+  const t=dlogText();if(!t){msg('dlogMsg','Das Protokoll ist leer.');return}
+  try{await navigator.clipboard.writeText(t);msg('dlogMsg','Kopiert.')}
+  catch(e){const r=document.createRange();r.selectNodeContents($('dlogOut'));const sel=getSelection();sel.removeAllRanges();sel.addRange(r);
+    try{document.execCommand('copy');msg('dlogMsg','Kopiert.')}catch(e2){msg('dlogMsg','Bitte den Text markieren und kopieren.')}}
+};
 setInterval(()=>{if(onScreen('settings'))renderDiag()},1000);
 $('setSave').onclick=()=>{
   const n=(id,lo,hi)=>Math.min(hi,Math.max(lo,parseInt($(id).value,10)||0));
